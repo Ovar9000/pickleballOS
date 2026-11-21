@@ -45,11 +45,12 @@ def _report(calib: Calibration) -> None:
 def cmd_calibrate(args) -> int:
     frame = read_frame(args.video, args.at)
     if args.points:
-        calib = Calibration.from_points(_load_points(args.points), (frame.shape[1], frame.shape[0]), args.court_id)
+        calib = Calibration.from_points(_load_points(args.points), (frame.shape[1], frame.shape[0]), args.court_id,
+                                        fit_distortion=args.distort)
     else:
         from . import calibrate_ui  # imports HighGUI only when the window is needed
 
-        calib = calibrate_ui.run(frame, args.court_id)
+        calib = calibrate_ui.run(frame, args.court_id, fit_distortion=args.distort)
         if calib is None:
             print("calibration cancelled")
             return 1
@@ -82,12 +83,24 @@ def cmd_track(args) -> int:
     out_video = None if args.no_video else (args.out or f"out/{stem}_track.mp4")
     db = args.db or f"out/{stem}.db"
     cfg = TrackConfig(det_every=args.det_every, mode=args.mode, device=args.device, threads=args.threads,
-                      ball_model=args.ball_model, ball_threshold=args.ball_threshold)
+                      ball_model=args.ball_model, ball_threshold=args.ball_threshold, ball_hybrid=args.ball_hybrid)
     summary = run_track(args.video, calib, args.start, args.end, out_video, db, cfg)
     summary_path = Path(db).with_name(f"{stem}_track_summary.json")
     summary_path.write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
     print(f"saved {db}" + (f"\nsaved {out_video}" if out_video else "") + f"\nsaved {summary_path}")
+    return 0
+
+
+def cmd_stats(args) -> int:
+    from .stats import analyze_db
+
+    report = analyze_db(args.db, args.session, write_shots=not args.read_only)
+    print(json.dumps(report, indent=2))
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(report, indent=2))
+        print(f"saved {args.out}")
     return 0
 
 
@@ -149,6 +162,7 @@ def _ball_detector_factory(kind: str, calib: Calibration, model: str | None, dev
 
     def make():
         det.set_roi(roi)
+        det.reset()
         return det
     return make
 
@@ -309,6 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--court-id", default="court1")
     c.add_argument("--out", default="calib/court1.json")
     c.add_argument("--points", help="skip the UI: JSON {keypoint_name: [u, v]} or an existing calibration")
+    c.add_argument("--distort", action="store_true", help="jointly fit radial lens distortion k1 (needs >= 6 points)")
     c.add_argument("--verify-out", help="where to write the verification PNG (default: next to --out)")
     c.set_defaults(func=cmd_calibrate)
 
@@ -334,7 +349,16 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--threads", type=int, help="cap CPU inference threads")
     t.add_argument("--ball-model", help="learned ball detector ONNX (from pbos ball-train); default classical")
     t.add_argument("--ball-threshold", type=float, default=0.7, help="learned detector peak threshold")
+    t.add_argument("--ball-hybrid", action="store_true",
+                   help="classical global recall + fast 256x256 cropped BallNet precision around tracker hint")
     t.set_defaults(func=cmd_track)
+
+    st = sub.add_parser("stats", help="derive shots and match stats from an event-log SQLite file")
+    st.add_argument("--db", required=True, help="SQLite event log from pbos track")
+    st.add_argument("--session", help="session UUID (default: latest session in --db)")
+    st.add_argument("--read-only", action="store_true", help="do not write/update the shots table")
+    st.add_argument("--out", help="optional JSON output path")
+    st.set_defaults(func=cmd_stats)
 
     b = sub.add_parser("bench", help="measure analysis speed per compute tier (no video output)")
     b.add_argument("--video", required=True)

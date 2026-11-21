@@ -35,28 +35,45 @@ class BallCandidate:
 
 
 class BallDetector:
-    def __init__(self, hsv_lo=(22, 70, 140), hsv_hi=(45, 255, 255), diff_thr: int = 18,
-                 min_area: int = 2, max_area: int = 150, max_side: int = 25):
+    def __init__(self, hsv_lo=(22, 65, 135), hsv_hi=(45, 255, 255), diff_thr: int = 18,
+                 min_area: int = 2, max_area: int = 220, max_side: int = 36, bg_alpha: float = 0.02,
+                 lime_lo=(42, 48, 185), lime_hi=(58, 255, 255)):
         self.hsv_lo, self.hsv_hi = hsv_lo, hsv_hi
+        self.lime_lo, self.lime_hi = lime_lo, lime_hi
         self.diff_thr = diff_thr
         self.min_area, self.max_area, self.max_side = min_area, max_area, max_side
+        self.bg_alpha = bg_alpha
         self.roi: tuple[int, int, int, int] | None = None  # x0, y0, x1, y1; None = whole frame
         self._grays: list[np.ndarray] = []  # last three blurred grey ROI crops, oldest first
+        self._bg: np.ndarray | None = None  # slow EMA background to catch slow/apex balls and reject static logos
         self._frame: np.ndarray | None = None  # current colour ROI crop
 
     def reset(self) -> None:
         self._grays.clear()
+        self._bg = None
 
     def set_roi(self, roi: tuple[int, int, int, int] | None) -> None:
+        if roi == self.roi:
+            return
         self.roi = roi
         self.reset()
 
-    def _blobs(self, grays, colour, diff_thr, hsv_lo, hsv_hi, min_area, max_area, offset) -> list[BallCandidate]:
+    def _blobs(self, grays, colour, diff_thr, hsv_lo, hsv_hi, min_area, max_area, offset,
+               bg: np.ndarray | None = None, lime: tuple | None = None) -> list[BallCandidate]:
         cur, p1, p2 = grays[-1], grays[-2], grays[-3]
         _, m1 = cv2.threshold(cv2.absdiff(cur, p1), diff_thr, 255, cv2.THRESH_BINARY)
         _, m2 = cv2.threshold(cv2.absdiff(cur, p2), diff_thr, 255, cv2.THRESH_BINARY)
         moving = cv2.bitwise_and(m1, m2)
-        yellow = cv2.inRange(cv2.cvtColor(colour, cv2.COLOR_BGR2HSV), hsv_lo, hsv_hi)
+        if bg is not None:
+            # Slow/apex balls overlap between adjacent frames; background diff catches them while
+            # staying zero on static yellow logos/overlays baked into the background.
+            _, m_bg = cv2.threshold(cv2.absdiff(cur, bg.astype(np.uint8)), max(diff_thr + 4, 22), 255, cv2.THRESH_BINARY)
+            moving = cv2.bitwise_or(moving, m_bg)
+        hsv = cv2.cvtColor(colour, cv2.COLOR_BGR2HSV)
+        yellow = cv2.inRange(hsv, hsv_lo, hsv_hi)
+        if lime is not None:
+            # Bright neon-lime pickleballs (e.g. Dura Fast 40 under stadium lights) without triggering on dark green.
+            yellow = cv2.bitwise_or(yellow, cv2.inRange(hsv, lime[0], lime[1]))
         mask = cv2.bitwise_and(moving, cv2.dilate(yellow, np.ones((3, 3), np.uint8)))
         n, _, stats, cents = cv2.connectedComponentsWithStats(mask)
         out = []
@@ -74,12 +91,19 @@ class BallDetector:
         gray = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (3, 3), 0)
         if self._grays and self._grays[-1].shape != gray.shape:
             self._grays.clear()
+            self._bg = None
+        if self._bg is None:
+            self._bg = gray.astype(np.float32)
         self._grays = (self._grays + [gray])[-3:]
         self._frame = frame
-        if len(self._grays) < 3:
-            return []
-        return self._blobs(self._grays, frame, self.diff_thr, self.hsv_lo, self.hsv_hi,
-                           self.min_area, self.max_area, np.array([x0, y0], dtype=np.float64))
+        cands = []
+        if len(self._grays) >= 3:
+            # Global search stays strict 3-frame diff to avoid static/slow player-gear false positives.
+            cands = self._blobs(self._grays, frame, self.diff_thr, self.hsv_lo, self.hsv_hi,
+                                self.min_area, self.max_area, np.array([x0, y0], dtype=np.float64),
+                                bg=None, lime=(self.lime_lo, self.lime_hi))
+        cv2.accumulateWeighted(gray.astype(np.float32), self._bg, self.bg_alpha)
+        return cands
 
     def search_near(self, uv: np.ndarray, radius: float) -> list[BallCandidate]:
         """Relaxed second look in a window where the tracker expects the ball (call after __call__).
@@ -98,8 +122,9 @@ class BallDetector:
         if a1 - a0 < 4 or b1 - b0 < 4:
             return []
         crops = [g[b0:b1, a0:a1] for g in self._grays]
-        return self._blobs(crops, self._frame[b0:b1, a0:a1], max(self.diff_thr // 2, 6), (18, 35, 100),
-                           (50, 255, 255), 1, self.max_area, np.array([x0 + a0, y0 + b0], dtype=np.float64))
+        return self._blobs(crops, self._frame[b0:b1, a0:a1], max(self.diff_thr // 2, 6), (18, 28, 110),
+                           (65, 255, 255), 1, self.max_area, np.array([x0 + a0, y0 + b0], dtype=np.float64),
+                           bg=None)
 
 
 class LearnedBallDetector:
@@ -128,13 +153,33 @@ class LearnedBallDetector:
         if roi is not None:  # the network needs sizes divisible by 8
             x0, y0, x1, y1 = roi
             roi = (x0, y0, x0 + (x1 - x0) // 8 * 8, y0 + (y1 - y0) // 8 * 8)
+        if roi == self.roi:
+            return
         self.roi = roi
         self.reset()
 
     def _offset(self) -> np.ndarray:
         return np.array(self.roi[:2] if self.roi is not None else (0, 0), dtype=np.float64)
 
-    def _peaks(self, heat: np.ndarray, thr: float, window=None) -> list[BallCandidate]:
+    def _run_triplet(self, frames: list[np.ndarray]) -> np.ndarray:
+        stacked = np.concatenate(frames, axis=2)[None]  # (1, H, W, 9) uint8
+        name = self.session.get_inputs()[0].name
+        if name == "frames":  # older export: float NCHW input
+            stacked = np.ascontiguousarray(stacked.transpose(0, 3, 1, 2), dtype=np.float32) / 255.0
+        return self.session.run(None, {name: stacked})[0][0, 0]
+
+    def _push_frame(self, frame: np.ndarray) -> bool:
+        if self.roi is None:
+            h, w = frame.shape[:2]
+            self.set_roi((0, 0, w, h))
+        x0, y0, x1, y1 = self.roi
+        crop = frame[y0:y1, x0:x1]
+        if self._frames and self._frames[-1].shape != crop.shape:
+            self._frames.clear()
+        self._frames = (self._frames + [crop])[-3:]
+        return len(self._frames) >= 3
+
+    def _peaks(self, heat: np.ndarray, thr: float, window=None, extra_off=(0.0, 0.0)) -> list[BallCandidate]:
         x0 = y0 = 0
         if window is not None:
             x0, y0, x1, y1 = window
@@ -149,7 +194,7 @@ class LearnedBallDetector:
                 kept.append(k)
             if len(kept) == self.max_candidates:
                 break
-        off = self._offset() + (x0, y0)
+        off = self._offset() + (x0 + extra_off[0], y0 + extra_off[1])
         out = []
         for k in kept:
             # Sub-pixel position: heat-weighted centroid of the 5x5 neighbourhood.
@@ -162,22 +207,29 @@ class LearnedBallDetector:
         return out
 
     def __call__(self, frame: np.ndarray) -> list[BallCandidate]:
-        if self.roi is None:
-            h, w = frame.shape[:2]
-            self.set_roi((0, 0, w, h))
-        x0, y0, x1, y1 = self.roi
-        crop = frame[y0:y1, x0:x1]
-        if self._frames and self._frames[-1].shape != crop.shape:
-            self._frames.clear()
-        self._frames = (self._frames + [crop])[-3:]
+        if not self._push_frame(frame):
+            return []
+        self._heat = self._run_triplet(self._frames)
+        return self._peaks(self._heat, self.threshold)
+
+    def detect_crop(self, frame: np.ndarray, center_uv: np.ndarray, crop_size: int = 256,
+                    thr: float | None = None, push: bool = True) -> list[BallCandidate]:
+        """Fast cropped inference (~15x fewer pixels than full ROI) around a tracker prediction."""
+        if push and not self._push_frame(frame):
+            return []
         if len(self._frames) < 3:
             return []
-        stacked = np.concatenate(self._frames, axis=2)[None]  # (1, H, W, 9) uint8
-        name = self.session.get_inputs()[0].name
-        if name == "frames":  # older export: float NCHW input
-            stacked = np.ascontiguousarray(stacked.transpose(0, 3, 1, 2), dtype=np.float32) / 255.0
-        self._heat = self.session.run(None, {name: stacked})[0][0, 0]
-        return self._peaks(self._heat, self.threshold)
+        h, w = self._frames[-1].shape[:2]
+        cs = min(crop_size, (h // 8) * 8, (w // 8) * 8)
+        if cs < 32:
+            return []
+        cx, cy = center_uv - self._offset()
+        a0 = int(np.clip(round(cx - cs / 2), 0, w - cs))
+        b0 = int(np.clip(round(cy - cs / 2), 0, h - cs))
+        crops = [f[b0:b0 + cs, a0:a0 + cs] for f in self._frames]
+        heat = self._run_triplet(crops)
+        self._heat = None
+        return self._peaks(heat, self.search_threshold if thr is None else thr, extra_off=(a0, b0))
 
     def search_near(self, uv: np.ndarray, radius: float) -> list[BallCandidate]:
         if self._heat is None:
@@ -189,25 +241,98 @@ class LearnedBallDetector:
         return self._peaks(self._heat, self.search_threshold, window)
 
 
+class HybridBallDetector:
+    """Classical global recall (~4 ms) + cropped BallNet sub-pixel precision (~2 ms) around tracker hint."""
+
+    def __init__(self, classical: BallDetector, learned: LearnedBallDetector, crop_size: int = 256):
+        self.classical = classical
+        self.learned = learned
+        self.crop_size = crop_size
+        self.roi: tuple[int, int, int, int] | None = None
+
+    def reset(self) -> None:
+        self.classical.reset()
+        self.learned.reset()
+
+    def set_roi(self, roi: tuple[int, int, int, int] | None) -> None:
+        self.roi = roi
+        self.classical.set_roi(roi)
+        self.learned.set_roi(roi)
+
+    def __call__(self, frame: np.ndarray) -> list[BallCandidate]:
+        self.learned._push_frame(frame)
+        return self.classical(frame)
+
+    def search_near(self, uv: np.ndarray, radius: float, missed: bool = True) -> list[BallCandidate]:
+        # Run BallNet on a 256x256 crop around the prediction for ~0.34 px precision; use the strict
+        # threshold when refining an existing classical hit and search_threshold only when classical missed.
+        thr = self.learned.search_threshold if missed else self.learned.threshold
+        learned_cands = self.learned.detect_crop(None, uv, self.crop_size, thr=thr, push=False)
+        classical_cands = self.classical.search_near(uv, radius) if missed else []
+        out = list(learned_cands)
+        for c in classical_cands:
+            if not any(np.linalg.norm(c.uv - lc.uv) <= 6.0 for lc in learned_cands):
+                out.append(c)
+        return out
+
+
+def _drag_terms(tau: np.ndarray | float, drag: float):
+    """(phi, z_grav) for dv/dt = -drag*v + (0, 0, -G_FT). Reduces smoothly to (tau, -0.5*g*tau^2)."""
+    if drag < 1e-4:
+        return tau, -0.5 * G_FT * tau * tau
+    phi = (1.0 - np.exp(-drag * tau)) / drag
+    return phi, -(G_FT / drag) * (tau - phi)
+
+
 @dataclass
 class Flight:
     t0: float
     p0: np.ndarray  # ft, (x, y, height) at t0
     v0: np.ndarray  # ft/s at t0
     rms_px: float
+    drag: float = 0.0  # linearized air drag rate k (1/s); 0 = drag-free parabola
 
     def position(self, t: float) -> np.ndarray:
         tau = t - self.t0
-        return self.p0 + self.v0 * tau + np.array([0.0, 0.0, -0.5 * G_FT * tau * tau])
+        phi, zg = _drag_terms(tau, self.drag)
+        return self.p0 + self.v0 * phi + np.array([0.0, 0.0, zg])
+
+    def velocity(self, t: float) -> np.ndarray:
+        tau = t - self.t0
+        if self.drag < 1e-4:
+            return self.v0 + np.array([0.0, 0.0, -G_FT * tau])
+        e = float(np.exp(-self.drag * tau))
+        return self.v0 * e + np.array([0.0, 0.0, -(G_FT / self.drag) * (1.0 - e)])
+
+    def ground_hit_time(self, t_near: float, dt_lo: float = -0.06, dt_hi: float = 0.10) -> float | None:
+        """Sub-frame touchdown time where z(t) == 0 while falling, near t_near."""
+        t = t_near
+        for _ in range(5):
+            z = float(self.position(t)[2])
+            vz = float(self.velocity(t)[2])
+            if abs(vz) < 1e-3:
+                return None
+            step = z / vz
+            t -= step
+            if abs(step) < 1e-5:
+                break
+        if t_near + dt_lo <= t <= t_near + dt_hi and float(self.velocity(t)[2]) < -0.5:
+            return float(t)
+        return None
 
     @property
     def horizontal_kmh(self) -> float:
         return float(np.linalg.norm(self.v0[:2]) * FT_PER_S_TO_KMH)
 
+    def avg_horizontal_kmh(self, t_end: float) -> float:
+        dt = max(t_end - self.t0, 1e-3)
+        dp = self.position(t_end)[:2] - self.p0[:2]
+        return float(np.linalg.norm(dp) / dt * FT_PER_S_TO_KMH)
+
     def plausible(self, t_end: float | None = None) -> bool:
         """Small residual, sane speed, and the arc stays around the court (and above the floor)
         for the whole time it was observed."""
-        if not (self.rms_px < 4.0 and self.horizontal_kmh < 145.0):
+        if not (self.rms_px < 4.5 and self.horizontal_kmh < 160.0):
             return False
         for t in (self.t0, t_end if t_end is not None else self.t0):
             x, y, z = self.position(t)
@@ -216,32 +341,84 @@ class Flight:
         return True
 
 
-def fit_ballistic(ts, uvs, P: np.ndarray, iterations: int = 3) -> Flight:
-    """Least-squares ballistic arc through 2D detections, given the 3x4 camera matrix P."""
+def fit_ballistic(ts, uvs, P: np.ndarray, iterations: int = 3, drag_coeff: float = 0.0,
+                  anchors: list[tuple[float, np.ndarray, np.ndarray]] | tuple = (),
+                  sigma_px: float = 1.5) -> Flight:
+    """Least-squares 3D flight through 2D detections with optional linearized drag and soft 3D anchors.
+
+    Each anchor is (t_anchor, xyz_target, sigma_xyz) in court feet; use np.inf for unconstrained axes.
+    """
     ts = np.asarray(ts, dtype=np.float64)
     uvs = np.asarray(uvs, dtype=np.float64)
     t0 = ts[0]
     tau = ts - t0
     w = np.ones(len(ts))
     x = np.zeros(6)
-    for _ in range(iterations):
+    drag = 0.0
+    for it in range(iterations):
+        phi, zg = _drag_terms(tau, drag)
         rows, rhs = [], []
         for i, (u, v) in enumerate(uvs):
-            c = np.array([0.0, 0.0, -0.5 * G_FT * tau[i] ** 2])
+            c = np.array([0.0, 0.0, zg[i]])
             for row in (P[0] - u * P[2], P[1] - v * P[2]):
                 a, b = row[:3], row[3]
-                rows.append(w[i] * np.concatenate([a, a * tau[i]]))
+                rows.append(w[i] * np.concatenate([a, a * phi[i]]))
                 rhs.append(-w[i] * (a @ c + b))
+        # Soft Gaussian priors (bounce z=0, hitter court position, flight continuity) in pixel-equivalent units.
+        # On iteration 0 w=1 so image rows are scaled by depth (~40 ft); match that scale for anchors.
+        anc_scale = sigma_px if it > 0 else 40.0 * sigma_px
+        for t_a, xyz_a, sig_a in anchors:
+            pa, zga = _drag_terms(float(t_a - t0), drag)
+            c_a = (0.0, 0.0, float(zga))
+            for j in range(3):
+                s = float(sig_a[j])
+                if np.isfinite(s) and s > 0:
+                    wt = anc_scale / s
+                    r = np.zeros(6)
+                    r[j] = wt
+                    r[3 + j] = wt * float(pa)
+                    rows.append(r)
+                    rhs.append(wt * (float(xyz_a[j]) - c_a[j]))
         x, *_ = np.linalg.lstsq(np.array(rows), np.array(rhs), rcond=None)
-        # Re-weight by 1/depth so the algebraic error approximates pixel error.
-        X = x[:3] + np.outer(tau, x[3:]) + np.stack([np.zeros_like(tau), np.zeros_like(tau), -0.5 * G_FT * tau**2], 1)
-        depth = (np.hstack([X, np.ones((len(X), 1))]) @ P[2])
+        if drag_coeff > 0.0:
+            drag = float(np.clip(drag_coeff * np.linalg.norm(x[3:]), 0.0, 1.8))
+        phi, zg = _drag_terms(tau, drag)
+        X = x[:3] + np.outer(phi, x[3:]) + np.stack([np.zeros_like(tau), np.zeros_like(tau), zg], 1)
+        depth = np.hstack([X, np.ones((len(X), 1))]) @ P[2]
         w = 1.0 / np.maximum(np.abs(depth), 1e-6)
-    flight = Flight(t0, x[:3], x[3:], 0.0)
+    flight = Flight(t0, x[:3], x[3:], 0.0, drag=drag)
     proj = np.array([flight.position(t) for t in ts])
     h = np.hstack([proj, np.ones((len(proj), 1))]) @ P.T
     flight.rms_px = float(np.sqrt(np.mean(np.sum((h[:, :2] / h[:, 2:3] - uvs) ** 2, axis=1))))
     return flight
+
+
+def intersect_vertical_plane(uv: np.ndarray, camera: Camera3D, p_a: np.ndarray, p_b: np.ndarray) -> np.ndarray | None:
+    """Intersect camera ray through pixel uv with the vertical flight plane connecting court points p_a -> p_b.
+
+    Used as a geometric fallback for ultra-short volleys (2-4 frames) where gravity curvature is too small.
+    """
+    ab = np.asarray(p_b[:2], dtype=np.float64) - np.asarray(p_a[:2], dtype=np.float64)
+    L = float(np.linalg.norm(ab))
+    if L < 1.5:
+        return None
+    normal = np.array([-ab[1] / L, ab[0] / L, 0.0])
+    C = camera.center
+    u_lin, v_lin = camera.undistort([uv])[0]
+    # Ray direction in world coordinates: d = R^-1 K^-1 [u, v, 1]^T
+    ray_cam = np.linalg.solve(camera.K, np.array([float(u_lin), float(v_lin), 1.0]))
+    d = np.linalg.solve(camera.R, ray_cam)
+    denom = float(normal @ d)
+    if abs(denom) < 1e-5:
+        return None
+    s = float(normal @ (np.array([p_a[0], p_a[1], 0.0]) - C)) / denom
+    if s <= 0:
+        return None
+    X = C + s * d
+    frac = float(np.dot(X[:2] - p_a[:2], ab) / (L * L))
+    if not (-0.25 <= frac <= 1.25 and -0.5 <= X[2] <= 25.0):
+        return None
+    return X
 
 
 @dataclass
@@ -262,6 +439,7 @@ class BallState:
     flight_kmh: float | None = None  # current flight, horizontal
     last_kmh: float | None = None  # last completed fitted flight, horizontal
     events: list[BallEvent] = field(default_factory=list)  # emitted this frame
+    seg_id: int = 0  # flight segment id, for look-ahead retrofitting on the minimap
 
 
 @dataclass(eq=False)  # compared by identity
@@ -291,7 +469,8 @@ class BallTracker:
                  gate_px: float = 45.0, max_gap_s: float = 0.3, max_coast_s: float = 0.5, min_coast_s: float = 0.15,
                  reach_base_px: float = 20.0, reach_px_per_s: float = 1500.0, reach_max_px: float = 160.0,
                  speed_min_points: int = 8, speed_max_kmh: float = 110.0, stale_points: int = 8,
-                 max_hypotheses: int = 8, hyp_window: int = 12, acquire_mask: np.ndarray | None = None):
+                 max_hypotheses: int = 8, hyp_window: int = 12, acquire_mask: np.ndarray | None = None,
+                 drag_coeff: float = 0.0):
         self.calib = calib
         self.speed_min_points = speed_min_points
         self.speed_max_kmh = speed_max_kmh
@@ -308,18 +487,45 @@ class BallTracker:
         self.stale_points = stale_points
         self.max_hypotheses = max_hypotheses
         self.hyp_window = hyp_window
+        self.drag_coeff = drag_coeff
         self.acquire_mask = acquire_mask if acquire_mask is not None else acquisition_mask(calib)
+        self._ref_ft_per_px = self._compute_ref_scale(calib)
         self._seg: list[tuple[float, np.ndarray]] = []
         self._pending: list[tuple[float, np.ndarray]] = []
         self._flight: Flight | None = None
+        self._start_anchor: tuple[float, np.ndarray, np.ndarray] | None = None
         self._trail: list[np.ndarray] = []
         self._hyps: list[_Hypothesis] = []
+        self._seg_id = 0
+        self.flights: dict[int, Flight] = {}  # recent seg_id -> most mature fitted Flight
         self.last_kmh: float | None = None
+
+    @staticmethod
+    def _compute_ref_scale(calib: Calibration) -> float:
+        center_uv, ok = calib.court_to_image([[court.CENTER_X, court.NET_Y]])
+        if ok[0] and np.all(np.isfinite(center_uv[0])):
+            return max(calib.ft_per_px(center_uv[0]), 1e-3)
+        return 0.1
+
+    def _px_scale(self, uv: np.ndarray) -> float:
+        """Perspective multiplier relative to mid-court: stays >=0.8 so centroid noise doesn't false-split."""
+        ft_px = self.calib.ft_per_px(uv)
+        if not np.isfinite(ft_px) or ft_px <= 1e-4:
+            return 1.0
+        return float(np.clip(self._ref_ft_per_px / ft_px, 0.80, 1.35))
+
+    def _new_seg_id(self) -> int:
+        self._seg_id += 1
+        if len(self.flights) > 64:
+            for k in sorted(self.flights)[:len(self.flights) - 48]:
+                self.flights.pop(k, None)
+        return self._seg_id
 
     def set_geometry(self, calib: Calibration, camera: Camera3D | None) -> None:
         """New calibration after the camera moved. The current arc is refitted on the next point."""
         self.calib, self.camera = calib, camera
         self.acquire_mask = acquisition_mask(calib)
+        self._ref_ft_per_px = self._compute_ref_scale(calib)
         self._flight = None
         for h in self._hyps:
             h.flight = None
@@ -337,29 +543,63 @@ class BallTracker:
             return self._seg[-1][1]
         return None
 
-    def _fit(self, pts) -> Flight | None:
+    def _fit(self, pts, anchors=()) -> Flight | None:
+        # Always require min_fit points to confirm an arc (prevents 3 noisy points from validating a
+        # non-ball blob); anchors still stabilize 3D depth and look-ahead back-fills frames 1..min_fit-1.
         if self.camera is None or len(pts) < self.min_fit:
             return None
-        f = fit_ballistic([p[0] for p in pts], [p[1] for p in pts], self.camera.P)
-        return f if f.plausible(pts[-1][0]) else None
+        uvs = self.camera.undistort([p[1] for p in pts])
+        f = fit_ballistic([p[0] for p in pts], uvs, self.camera.P,
+                          drag_coeff=self.drag_coeff, anchors=anchors)
+        if f.plausible(pts[-1][0]):
+            return f
+        # If an outdated anchor spoiled a longer segment, retry unanchored.
+        if anchors:
+            f = fit_ballistic([p[0] for p in pts], uvs, self.camera.P, drag_coeff=self.drag_coeff)
+            return f if f.plausible(pts[-1][0]) else None
+        return None
 
-    def _close_segment(self, t_end: float, uv_end: np.ndarray, events: list[BallEvent]) -> None:
+    def _close_segment(self, t_end: float, uv_end: np.ndarray, events: list[BallEvent],
+                       player_xy: np.ndarray | None = None) -> None:
         pts = [p for p in self._seg if p[0] <= t_end]
-        flight = self._fit(pts) if len(pts) >= self.min_fit else None
+        anc = (self._start_anchor,) if self._start_anchor is not None else ()
+        flight = self._fit(pts, anchors=anc) if len(pts) >= self.min_fit else None
         if flight is None:
+            # Even without an incoming arc, anchor the next flight to the hitter if known.
+            self._start_anchor = (
+                (t_end, np.array([player_xy[0], player_xy[1], 3.0]), np.array([2.5, 2.5, 2.5]))
+                if player_xy is not None else None
+            )
             return  # no verified arc: not evidence of a hit or bounce (rolling, carried, noise)
-        kmh = flight.horizontal_kmh
+        self.flights[self._seg_id] = flight
+        kmh = flight.avg_horizontal_kmh(t_end) if self.drag_coeff > 0 else flight.horizontal_kmh
         if len(pts) >= self.speed_min_points and kmh <= self.speed_max_kmh:
             self.last_kmh = kmh  # only well-observed flights drive the speed card
         # Ending low and falling = bounce (ground point -> exact court position); otherwise a hit.
-        z_end = flight.position(t_end)[2]
-        vz_end = flight.v0[2] - G_FT * (t_end - flight.t0)
+        z_end = float(flight.position(t_end)[2])
+        vz_end = float(flight.velocity(t_end)[2])
         is_bounce = z_end < 1.5 and vz_end < 0
+        t_ev, uv_ev = t_end, uv_end
         if is_bounce:
-            xy = self.calib.image_to_court([uv_end])[0]
+            # Solve exact sub-frame touchdown z(t)=0 rather than using the last in-air frame.
+            t_b = flight.ground_hit_time(t_end)
+            if t_b is not None:
+                t_ev = t_b
+                xy = flight.position(t_b)[:2]
+                uv_ev = self.camera.project([[xy[0], xy[1], 0.0]])[0]
+            else:
+                xy = self.calib.image_to_court([uv_end])[0]
+            self._start_anchor = (t_ev, np.array([xy[0], xy[1], 0.0]), np.array([0.4, 0.4, 0.15]))
         else:
-            xy = flight.position(t_end)[:2]
-        events.append(BallEvent("bounce" if is_bounce else "hit", t_end, uv_end, xy, kmh))
+            p_end = flight.position(t_end)
+            xy = p_end[:2]
+            if player_xy is not None:
+                # Blend continuity endpoint with hitter court location as a soft start anchor.
+                self._start_anchor = (t_end, np.array([player_xy[0], player_xy[1], float(np.clip(p_end[2], 0.5, 6.5))]),
+                                      np.array([2.5, 2.5, 2.0]))
+            else:
+                self._start_anchor = (t_end, p_end.copy(), np.array([1.2, 1.2, 1.2]))
+        events.append(BallEvent("bounce" if is_bounce else "hit", t_ev, uv_ev, xy, kmh))
 
     def _reach(self, dt: float) -> float:
         return min(self.reach_base_px + self.reach_px_per_s * max(dt, 0.0), self.reach_max_px)
@@ -369,11 +609,13 @@ class BallTracker:
         if not self._seg:
             return None
         if self._flight is not None:
-            return self._predict(t), 3 * self.break_px
+            pred = self._predict(t)
+            return pred, 3 * self.break_px * self._px_scale(pred)
         return self._seg[-1][1], self._reach(t - self._seg[-1][0])
 
     def _reset(self) -> None:
         self._seg, self._pending, self._flight, self._trail = [], [], None, []
+        self._start_anchor = None
 
     def _lost(self, t: float) -> bool:
         """Main track gone: not seen for too long, or coasting on an arc for longer than the arc was
@@ -392,7 +634,8 @@ class BallTracker:
             return not (-50 <= u <= w + 50 and -50 <= v <= h + 50)
         return False
 
-    def update(self, t: float, candidates: list[BallCandidate]) -> BallState:
+    def update(self, t: float, candidates: list[BallCandidate], audio_pop: bool = False,
+               player_xy: np.ndarray | None = None, avoid_boxes=()) -> BallState:
         events: list[BallEvent] = []
         if self._lost(t):
             self._reset()  # ball dead, occluded too long, or its arc no longer trustworthy
@@ -405,7 +648,7 @@ class BallTracker:
                 cand, off_arc = pick
                 rest = [c for c in rest if c is not cand]
                 chosen = cand.uv
-                self._add_point(t, chosen, off_arc, events)
+                self._add_point(t, chosen, off_arc, events, audio_pop=audio_pop, player_xy=player_xy)
                 self._trail = (self._trail + [chosen])[-10:]
 
         rest = self._feed_hypotheses(t, rest)
@@ -414,11 +657,12 @@ class BallTracker:
             if h is not None:
                 chosen = self._adopt(h)
             else:
-                ok = [c for c in rest if self._acquirable(c.uv)]
+                ok = [c for c in rest if self._acquirable(c.uv, avoid_boxes)]
                 if ok:
                     cand = max(ok, key=lambda c: c.area)
                     rest = [c for c in rest if c is not cand]
                     chosen = cand.uv
+                    self._new_seg_id()
                     self._seg, self._trail = [(t, chosen)], [chosen]
         elif self._flight is None or chosen is None:
             # The main track has no arc, or lost the ball this frame: take a side track that has one.
@@ -426,7 +670,7 @@ class BallTracker:
             if h is not None:
                 chosen = self._adopt(h)
         for c in rest:
-            if len(self._hyps) < self.max_hypotheses and self._acquirable(c.uv):
+            if len(self._hyps) < self.max_hypotheses and self._acquirable(c.uv, avoid_boxes):
                 self._hyps.append(_Hypothesis([(t, c.uv)]))
 
         if self._seg and self._flight is None and len(self._seg) >= self.stale_points:
@@ -435,7 +679,10 @@ class BallTracker:
             self._reset()
             chosen = None
 
-        state = BallState(uv=chosen, trail=list(self._trail), last_kmh=self.last_kmh, events=events)
+        if self._flight is not None:
+            self.flights[self._seg_id] = self._flight
+        state = BallState(uv=chosen, trail=list(self._trail), last_kmh=self.last_kmh, events=events,
+                          seg_id=self._seg_id if self._seg else 0)
         if self._flight is not None:
             state.xyz = self._flight.position(t)
             state.flight_kmh = self._flight.horizontal_kmh
@@ -448,10 +695,13 @@ class BallTracker:
         pred = self._predict(t)
         last_t, last_uv = (self._pending or self._seg)[-1]
         if pred is not None:
+            sc = self._px_scale(pred)
+            gate = self.gate_px * sc
+            brk = self.break_px * sc
             d_pred = [np.linalg.norm(c.uv - pred) for c in candidates]
             k = int(np.argmin(d_pred))
-            if d_pred[k] <= self.gate_px:
-                return candidates[k], self._flight is not None and d_pred[k] > self.break_px
+            if d_pred[k] <= gate:
+                return candidates[k], self._flight is not None and d_pred[k] > brk
         d_last = [np.linalg.norm(c.uv - last_uv) for c in candidates]
         k = int(np.argmin(d_last))
         if d_last[k] <= self._reach(t - last_t):
@@ -459,13 +709,15 @@ class BallTracker:
             return candidates[k], self._flight is not None
         return None
 
-    def _add_point(self, t: float, uv: np.ndarray, off_arc: bool, events: list[BallEvent]) -> None:
+    def _add_point(self, t: float, uv: np.ndarray, off_arc: bool, events: list[BallEvent],
+                   audio_pop: bool = False, player_xy: np.ndarray | None = None) -> None:
         if off_arc:
             self._pending.append((t, uv))
-            if len(self._pending) >= 2:
-                # Two points in a row off the arc: the ball changed velocity between the last
-                # good point and the first pending one.
-                self._close_segment(self._seg[-1][0], self._seg[-1][1], events)
+            need_pending = 1 if audio_pop else 2
+            if len(self._pending) >= need_pending:
+                # Velocity changed between the last good point and the first pending one.
+                self._close_segment(self._seg[-1][0], self._seg[-1][1], events, player_xy=player_xy)
+                self._new_seg_id()
                 self._seg, self._pending, self._flight = list(self._pending), [], None
         else:
             self._pending = []  # a single off-arc point was an outlier
@@ -484,7 +736,7 @@ class BallTracker:
             if h.flight is not None and self.camera is not None:
                 pred = self._project(h.flight, t)
                 dists = [np.linalg.norm(c.uv - pred) for c in free]
-                if min(dists) <= self.gate_px:
+                if min(dists) <= self.gate_px * self._px_scale(pred):
                     k = int(np.argmin(dists))
             if k is None:
                 dists = [np.linalg.norm(c.uv - last_uv) for c in free]
@@ -514,12 +766,17 @@ class BallTracker:
         self._hyps.remove(h)
         if self._seg and self._flight is None:
             self._hyps.append(_Hypothesis(self._seg[-self.hyp_window:], junk=len(self._seg) >= self.stale_points))
+        self._new_seg_id()
+        self._start_anchor = None
         self._seg, self._pending, self._flight = list(h.pts), [], h.flight
+        if self._flight is not None:
+            self.flights[self._seg_id] = self._flight
         self._trail = [p[1] for p in h.pts][-10:]
         return h.pts[-1][1]
 
     def _refit(self, events: list[BallEvent]) -> None:
-        fit = self._fit(self._seg)
+        anc = (self._start_anchor,) if self._start_anchor is not None else ()
+        fit = self._fit(self._seg, anchors=anc)
         if fit is not None:
             self._flight = fit
             return
@@ -532,23 +789,39 @@ class BallTracker:
             if fit is not None:
                 head_end = self._seg[-self.min_fit - 1]
                 self._close_segment(head_end[0], head_end[1], events)
+                self._new_seg_id()
                 self._seg, self._flight = list(tail), fit
+                self.flights[self._seg_id] = fit
 
-    def _acquirable(self, uv: np.ndarray) -> bool:
+    def _acquirable(self, uv: np.ndarray, avoid_boxes=()) -> bool:
         u, v = int(round(uv[0])), int(round(uv[1]))
         h, w = self.acquire_mask.shape
-        return 0 <= u < w and 0 <= v < h and self.acquire_mask[v, u] > 0
+        if not (0 <= u < w and 0 <= v < h and self.acquire_mask[v, u] > 0):
+            return False
+        # Never seed a brand-new ball track on a player's head/hair (e.g. blonde ponytail); an
+        # already-tracked ball flying past a player still links normally.
+        for x1, y1, x2, y2 in avoid_boxes:
+            if x1 <= uv[0] <= x2 and y1 <= uv[1] <= y2:
+                return False
+        return True
 
 
-def detect_and_track(detector: BallDetector, tracker: BallTracker, frame: np.ndarray, t: float) -> BallState:
-    """One frame: global detection, a relaxed second look where the track expects the ball, update."""
+def detect_and_track(detector: BallDetector, tracker: BallTracker, frame: np.ndarray, t: float,
+                     audio_pop: bool = False, player_xy: np.ndarray | None = None,
+                     avoid_boxes=()) -> BallState:
+    """One frame: global detection, a relaxed/cropped second look where the track expects the ball, update."""
     cands = detector(frame)
     hint = tracker.search_hint(t)
     if hint is not None and hint[0] is not None:
         uv, radius = hint
-        if not any(np.linalg.norm(c.uv - uv) <= radius for c in cands):
+        missed = not any(np.linalg.norm(c.uv - uv) <= radius for c in cands)
+        if isinstance(detector, HybridBallDetector):
+            extra = detector.search_near(uv, radius, missed=missed)
+            if extra:
+                cands = extra + [c for c in cands if not any(np.linalg.norm(c.uv - e.uv) <= 6.0 for e in extra)]
+        elif missed:
             cands = cands + detector.search_near(uv, radius)
-    return tracker.update(t, cands)
+    return tracker.update(t, cands, audio_pop=audio_pop, player_xy=player_xy, avoid_boxes=avoid_boxes)
 
 
 def detection_roi(calib: Calibration, lift_px: int = 260, pad_px: int = 40) -> tuple[int, int, int, int]:

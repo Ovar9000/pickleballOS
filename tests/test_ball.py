@@ -3,7 +3,15 @@ import numpy as np
 import pytest
 
 from pbos import court
-from pbos.ball import G_FT, BallCandidate, BallDetector, BallTracker, Flight, fit_ballistic
+from pbos.ball import (
+    G_FT,
+    BallCandidate,
+    BallDetector,
+    BallTracker,
+    Flight,
+    fit_ballistic,
+    intersect_vertical_plane,
+)
 from pbos.calibration import Calibration
 from pbos.camera3d import Camera3D, net_top_points
 
@@ -161,3 +169,59 @@ def test_tracker_leaves_a_blob_without_an_arc_for_the_ball():
         coasting += t >= 1.0 and st.predicted_uv is not None
     assert on_ball == len([k for k in range(int(1.3 * FPS)) if 0.5 + 6 / FPS <= k / FPS < 1.0])
     assert 0 < coasting <= 0.5 * FPS + 1
+
+
+def test_anchored_fit_recovers_short_3_frame_flight_with_noise():
+    cam = true_camera()
+    p0, v0 = np.array([8.0, 28.0, 0.0]), np.array([2.0, -25.0, 14.0])
+    ts, uv = simulate(cam, p0, v0, 0.12, noise=0.8)  # only 3 frames: unconstrained fit explodes
+    assert len(ts) == 3
+    truth_end = Flight(0.0, p0, v0, 0.0).position(ts[-1])
+    unanchored = fit_ballistic(ts, uv, cam.P)
+    anchor = (0.0, p0.copy(), np.array([0.3, 0.3, 0.15]))
+    fit = fit_ballistic(ts, uv, cam.P, anchors=(anchor,))
+    assert fit.rms_px < 2.0
+    err_anchored = float(np.linalg.norm(fit.position(ts[-1]) - truth_end))
+    err_unanchored = float(np.linalg.norm(unanchored.position(ts[-1]) - truth_end))
+    assert err_anchored < 2.0 and err_anchored < err_unanchored * 0.25
+
+
+def test_drag_aware_fit_recovers_decelerating_pickleball():
+    cam = true_camera()
+    p0, v0 = np.array([10.0, 4.0, 3.0]), np.array([1.0, 50.0, 8.0])
+    true_f = Flight(0.0, p0, v0, 0.0, drag=0.015 * float(np.linalg.norm(v0)))
+    ts = np.arange(20) / FPS
+    uv = cam.project(np.array([true_f.position(t) for t in ts]))
+    fit_drag = fit_ballistic(ts, uv, cam.P, drag_coeff=0.015)
+    fit_nodrag = fit_ballistic(ts, uv, cam.P, drag_coeff=0.0)
+    assert fit_drag.rms_px < 0.5
+    assert fit_drag.rms_px < fit_nodrag.rms_px
+    np.testing.assert_allclose(fit_drag.position(ts[-1]), true_f.position(ts[-1]), atol=0.5)
+
+
+def test_vertical_flight_plane_fallback_maps_volley_ray():
+    cam = true_camera()
+    p_a, p_b = np.array([6.0, 14.0]), np.array([14.0, 30.0])
+    mid = np.array([10.0, 22.0, 4.0])
+    uv = cam.project([mid])[0]
+    rec = intersect_vertical_plane(uv, cam, p_a, p_b)
+    assert rec is not None
+    np.testing.assert_allclose(rec, mid, atol=1e-4)
+
+
+def test_detector_finds_neon_lime_ball_and_tracker_skips_head_box():
+    det = BallDetector()
+    bg = np.full((H, W, 3), (80, 60, 45), np.uint8)
+    lime = (145, 244, 200)  # PPA stadium neon-lime Dura/Franklin ball
+    found = []
+    for k in range(4):
+        f = bg.copy()
+        cv2.circle(f, (400 + 25 * k, 300), 4, lime, -1)
+        found = det(f)
+    assert len(found) == 1
+    np.testing.assert_allclose(found[0].uv, (475, 300), atol=1.0)
+    truth = true_camera()
+    calib = calib_from(truth)
+    tr = BallTracker(calib, Camera3D.from_calibration(calib), acquire_mask=np.full((H, W), 255, np.uint8))
+    st = tr.update(0.0, found, avoid_boxes=[(450, 270, 500, 330)])
+    assert st.uv is None  # candidate inside player head box does not seed a new track

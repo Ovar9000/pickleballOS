@@ -55,6 +55,17 @@ def test_scene_change_flags_cuts_not_small_motion():
     assert mon.scene_changed(textured_frame(seed=1))
 
 
+def test_small_jitter_needs_confirmation_before_rebasing():
+    calib = Calibration.from_points(synthetic_points(), IMAGE_SIZE)
+    ref = textured_frame()
+    mon = CameraMotionMonitor(ref, calib)
+    # A single small 6 px spike stays steady; a second consecutive 6 px check confirms the rebase.
+    assert mon.check(shifted(ref, 6, 0)).status == "steady"
+    assert mon.check(ref).status == "steady"  # transient spike resets counter
+    assert mon.check(shifted(ref, 6, 0)).status == "steady"
+    assert mon.check(shifted(ref, 6, 0)).status == "rebased"
+
+
 def test_eventlog_round_trip(tmp_path):
     log = EventLog(tmp_path / "s.db")
     sid = log.start_session("court1", 30.0, config={"x": 1})

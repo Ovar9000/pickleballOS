@@ -1,7 +1,7 @@
 """Append-only SQLite event log (the subset of the DESIGN.md schema used so far).
 
-Phase 3 writes sessions, ~10 Hz player positions and camera events. Later phases add rallies,
-shots and claims to the same file.
+Phase 3 writes sessions, ~10 Hz player positions and camera events. Phase 4 adds contacts, bounces
+and rallies; Phase 5 derives and stores rebuildable shots per rally.
 """
 
 from __future__ import annotations
@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS events (
   court_x REAL, court_y REAL, img_u REAL, img_v REAL,
   conf REAL, estimated INTEGER NOT NULL DEFAULT 1, source TEXT,
   supersedes INTEGER REFERENCES events(id), extra TEXT
+);
+CREATE TABLE IF NOT EXISTS shots (
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, rally_id INTEGER REFERENCES rallies(id),
+  shot_no INTEGER, hitter_slot TEXT, contact_event INTEGER, bounce_event INTEGER,
+  shot_type TEXT, speed_kmh_est REAL, depth_ft REAL, result TEXT
 );
 """
 
@@ -78,10 +83,18 @@ class EventLog:
 
     def add_rally(self, session_id: str, start: float, end: float, hits: int, bounces: int) -> int:
         n = self.conn.execute("SELECT COUNT(*) FROM rallies WHERE session_id=?", (session_id,)).fetchone()[0]
+        row = self.conn.execute(
+            "SELECT slot FROM events WHERE session_id=? AND type='contact' AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 1",
+            (session_id, start - 1e-6, end + 1e-6)).fetchone()
         cur = self.conn.execute(
-            "INSERT INTO rallies (session_id, rally_no, start_ts, end_ts, hits, bounces) VALUES (?,?,?,?,?,?)",
-            (session_id, n + 1, start, end, hits, bounces))
-        return int(cur.lastrowid)
+            "INSERT INTO rallies (session_id, rally_no, start_ts, end_ts, hits, bounces, server_slot)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (session_id, n + 1, start, end, hits, bounces, row[0] if row else None))
+        rid = int(cur.lastrowid)
+        self.conn.execute(
+            "UPDATE events SET rally_id=? WHERE session_id=? AND rally_id IS NULL AND ts BETWEEN ? AND ?",
+            (rid, session_id, start - 1e-6, end + 1e-6))
+        return rid
 
     def commit(self) -> None:
         self.conn.commit()

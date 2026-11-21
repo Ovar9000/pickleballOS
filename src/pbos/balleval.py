@@ -72,7 +72,7 @@ def evaluate_tracking(video: str, labels: list[BallLabel], calib, make_detector,
     cap.set(cv2.CAP_PROP_POS_FRAMES, f0)
     det = make_detector()
     tracker = BallTracker(calib, camera_or_none(calib))
-    monitor, status, shift_done = None, "steady", 0.0
+    monitor, status, active_calib = None, "steady", calib
     tp = fp = fn = coast_tp = 0
     errors = []
     for f in range(f0, f1 + 1):
@@ -83,16 +83,17 @@ def evaluate_tracking(video: str, labels: list[BallLabel], calib, make_detector,
         if monitor is None:
             monitor = CameraMotionMonitor(img, calib)
         elif monitor.scene_changed(img) or (f - f0) % int(round(fps)) == 0:
+            prev_calib = active_calib
             st = monitor.check(img)
             status = st.status
+            active_calib = st.calib
             if status == "lost":
                 det.reset()
-            else:
-                shift = st.shift_px if status == "rebased" else 0.0
-                if abs(shift - shift_done) > 1.5:
-                    tracker.set_geometry(st.calib, camera_or_none(st.calib))
-                    det.set_roi(detection_roi(st.calib))
-                    shift_done = shift
+            elif active_calib is not prev_calib:
+                tracker.set_geometry(active_calib, camera_or_none(active_calib))
+                new_roi = detection_roi(active_calib)
+                if new_roi != det.roi:
+                    det.set_roi(new_roi)
         bs = detect_and_track(det, tracker, img, t) if status != "lost" else tracker.update(t, [])
         lb = by_frame.get(f)
         if lb is None:

@@ -95,7 +95,7 @@ COURT_FILL = (92, 60, 40)  # BGR, muted court blue
 KITCHEN_FILL = (78, 92, 52)  # non-volley zones, muted teal
 APRON_FILL = (52, 44, 38)  # run-off around the court
 MAP_LINE = (225, 225, 225)
-MAP_MARGIN_FT = (3.0, 5.0)  # run-off shown beside the sidelines and behind the baselines
+MAP_MARGIN_FT = (4.0, 7.0)  # run-off shown beside the sidelines and behind the baselines
 
 
 def map_size(px_per_ft: float) -> tuple[int, int]:
@@ -110,11 +110,15 @@ def _fade(color, alpha: float, base=APRON_FILL):
 
 def draw_court_map(img: np.ndarray, players: dict[str, np.ndarray], x: int, y: int, px_per_ft: float = 5.0,
                    ball_xy=None, bounces=(), ball_z: float | None = None, ball_trail=(),
-                   player_trails: dict[str, list] | None = None) -> None:
+                   player_trails: dict[str, list] | None = None, coasting_slots: set[str] | None = None,
+                   ball_coasted: bool = False, hitter_pulses: dict[str, float] | None = None) -> None:
     """Top-down court, camera side at the bottom. Players are slot-coloured dots with a short
-    fading trail; the ball's ground track is a yellow dot (larger the higher it is) with its recent
-    path; bounces are fading rings. Points beyond the run-off are pinned to the edge."""
+    fading trail (hollow while coasting/occluded); the ball's ground track is a yellow dot (larger
+    the higher it is, with a ground shadow when high, hollow when coasted/interpolated) with its
+    recent path; bounces are fading rings. Points beyond the run-off are pinned to the edge."""
     mx, my = MAP_MARGIN_FT
+    coasting_slots = coasting_slots or set()
+    hitter_pulses = hitter_pulses or {}
     w, h = map_size(px_per_ft)
     _panel(img, x, y, w, h)
     _text(img, "COURT MAP", (x + 10, y + 17), 0.42, TEXT)
@@ -154,16 +158,32 @@ def draw_court_map(img: np.ndarray, players: dict[str, np.ndarray], x: int, y: i
             cv2.line(img, p(*ball_trail[k - 1]), p(*ball_trail[k]),
                      _fade(BALL, 0.2 + 0.8 * k / len(ball_trail), COURT_FILL), 1, cv2.LINE_AA)
     if ball_xy is not None and on_map(ball_xy):
-        r = 3 + int(round(3 * np.clip((ball_z or 0.0) / 10.0, 0.0, 1.0)))  # 3 px on the floor, 6 px at 10 ft up
+        z_val = float(ball_z or 0.0)
+        r = 3 + int(round(3 * np.clip(z_val / 10.0, 0.0, 1.0)))  # 3 px on the floor, 6 px at 10 ft up
         q = p(*ball_xy)
-        cv2.circle(img, q, r + 1, (20, 20, 20), -1, cv2.LINE_AA)
-        cv2.circle(img, q, r, BALL, -1, cv2.LINE_AA)
+        if z_val > 2.0:
+            # Subtle ground shadow slightly offset from the elevated ball dot.
+            sh = (q[0] + int(round(min(z_val * 0.4, 5.0))), q[1] + int(round(min(z_val * 0.4, 5.0))))
+            cv2.circle(img, sh, 2, (25, 25, 25), -1, cv2.LINE_AA)
+        if ball_coasted:
+            cv2.circle(img, q, r, _fade(BALL, 0.75, COURT_FILL), 1, cv2.LINE_AA)
+        else:
+            cv2.circle(img, q, r + 1, (20, 20, 20), -1, cv2.LINE_AA)
+            cv2.circle(img, q, r, BALL, -1, cv2.LINE_AA)
 
     for slot, xy in players.items():
         q = p(*xy)
-        cv2.circle(img, q, 8, (20, 20, 20), -1, cv2.LINE_AA)
-        cv2.circle(img, q, 7, SLOT_COLORS[slot], -1, cv2.LINE_AA)
-        _text(img, slot[1], (q[0] - 4, q[1] + 4), 0.36, (20, 20, 20), 1)
+        pulse = float(hitter_pulses.get(slot, 0.0))
+        if pulse > 0.0:
+            pr = 9 + int(round((1.0 - pulse) * 8))
+            cv2.circle(img, q, pr, _fade(BALL, pulse, COURT_FILL), 2, cv2.LINE_AA)
+        if slot in coasting_slots:
+            cv2.circle(img, q, 7, _fade(SLOT_COLORS[slot], 0.55, COURT_FILL), 2, cv2.LINE_AA)
+            _text(img, slot[1], (q[0] - 4, q[1] + 4), 0.36, _fade(SLOT_COLORS[slot], 0.7, COURT_FILL), 1)
+        else:
+            cv2.circle(img, q, 8, (20, 20, 20), -1, cv2.LINE_AA)
+            cv2.circle(img, q, 7, SLOT_COLORS[slot], -1, cv2.LINE_AA)
+            _text(img, slot[1], (q[0] - 4, q[1] + 4), 0.36, (20, 20, 20), 1)
     _text(img, "CAMERA SIDE", (x + w // 2 - 32, y + h - 6), 0.32, MUTED)
 
 
@@ -190,10 +210,12 @@ def render_frame(frame: np.ndarray, calib: Calibration, players: dict[str, dict]
     ball: {"uv", "trail", "xy" (estimated ground track or None), "z" (height ft), "map_trail" (recent
     ground track), "kmh", "bounces": [(xy, alpha)]}."""
     img = frame.copy()
+    coasting_slots = {s for s, p in players.items() if p.get("coasting")}
     for slot, p in players.items():
-        draw_floor_ring(img, calib, p["xy"], SLOT_COLORS[slot])
+        color = _fade(SLOT_COLORS[slot], 0.45, (40, 40, 40)) if slot in coasting_slots else SLOT_COLORS[slot]
+        draw_floor_ring(img, calib, p["xy"], color)
     for slot, p in players.items():
-        if p.get("box") is not None:
+        if p.get("box") is not None and slot not in coasting_slots:
             draw_tag(img, p["box"], slot, SLOT_COLORS[slot])
     H, W = img.shape[:2]
     ball = ball or {}
@@ -202,13 +224,15 @@ def render_frame(frame: np.ndarray, calib: Calibration, players: dict[str, dict]
     draw_speed_card(img, ball.get("kmh"), W - 16 - 250, 170)
     draw_rally_card(img, rally, W - 16 - 250, 272)
     draw_distance_panel(img, distances, 16, H - 160)
-    # Fill the space under the cards: 5 px/ft on 720p, scaled with the frame height.
-    px_per_ft = 5.0 * H / 720
+    # Fill the space under the cards: 4.5 px/ft on 720p (fits expanded run-off margins), scaled with frame height.
+    px_per_ft = 4.5 * H / 720
     mw, mh = map_size(px_per_ft)
     draw_court_map(img, {s: p["xy"] for s, p in players.items()}, W - 16 - mw, H - 16 - mh, px_per_ft,
                    ball_xy=ball.get("xy"), bounces=ball.get("bounces", ()), ball_z=ball.get("z"),
                    ball_trail=ball.get("map_trail", ()),
-                   player_trails={s: p["trail"] for s, p in players.items() if p.get("trail")})
+                   player_trails={s: p["trail"] for s, p in players.items() if p.get("trail")},
+                   coasting_slots=coasting_slots, ball_coasted=bool(ball.get("coasted")),
+                   hitter_pulses=ball.get("hitter_pulses"))
     footer = "ESTIMATED MOTION - pickleballOS"
     if camera_status == "rebased":
         footer = "CAMERA MOVED - CALIBRATION RE-ALIGNED - " + footer

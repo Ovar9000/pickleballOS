@@ -84,19 +84,30 @@ def _render_click_view(frame, names, history, points, mouse, message) -> np.ndar
     return view
 
 
-def run(frame: np.ndarray, court_id: str = "court1") -> Calibration | None:
+def snap_to_corner(frame: np.ndarray, x: float, y: float, radius: int = 8) -> tuple[float, float]:
+    """Refine a manual click to a nearby sub-pixel court-line corner (falls back to (x, y) if flat)."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+    pt = np.array([[[float(x), float(y)]]], dtype=np.float32)
+    crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.05)
+    refined = cv2.cornerSubPix(gray, pt, (radius, radius), (-1, -1), crit)[0, 0]
+    if np.hypot(refined[0] - x, refined[1] - y) <= radius:
+        return float(refined[0]), float(refined[1])
+    return float(x), float(y)
+
+
+def run(frame: np.ndarray, court_id: str = "court1", fit_distortion: bool = False) -> Calibration | None:
     """Show the click UI; return the accepted Calibration, or None if the user quit."""
     names = list(court.KEYPOINTS)
     history: list[str] = []  # keypoint names visited (clicked or skipped), in order
     points: dict[str, tuple[float, float]] = {}
-    state = {"mouse": None, "message": ""}
+    state = {"mouse": None, "message": "", "snap": False}
 
     def on_mouse(event, x, y, _flags, _param):
         if 0 <= x < frame.shape[1] and 0 <= y < frame.shape[0]:
             state["mouse"] = (x, y)
         if event == cv2.EVENT_LBUTTONDOWN and len(history) < len(names):
             name = names[len(history)]
-            points[name] = (float(x), float(y))
+            points[name] = snap_to_corner(frame, x, y) if state["snap"] else (float(x), float(y))
             history.append(name)
             state["message"] = ""
 
@@ -109,7 +120,10 @@ def run(frame: np.ndarray, court_id: str = "court1") -> Calibration | None:
             key = cv2.waitKey(20) & 0xFF
             if key in (ord("q"), 27):
                 return None
-            if key == ord("s") and len(history) < len(names):
+            if key == ord("a"):
+                state["snap"] = not state["snap"]
+                state["message"] = f"Sub-pixel corner snap: {'ON' if state['snap'] else 'OFF'}"
+            elif key == ord("s") and len(history) < len(names):
                 history.append(names[len(history)])
             elif key == ord("u") and history:
                 points.pop(history.pop(), None)
@@ -121,7 +135,8 @@ def run(frame: np.ndarray, court_id: str = "court1") -> Calibration | None:
                     state["message"] = f"Need at least {MIN_POINTS} points (have {len(points)})."
                     continue
                 try:
-                    calib = Calibration.from_points(points, (frame.shape[1], frame.shape[0]), court_id)
+                    calib = Calibration.from_points(points, (frame.shape[1], frame.shape[0]), court_id,
+                                                    fit_distortion=fit_distortion)
                 except CalibrationError as e:
                     state["message"] = str(e)
                     continue

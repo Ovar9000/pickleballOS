@@ -132,3 +132,12 @@ def test_negative_examples_have_an_empty_target(tmp_path):
     ds = TripletCrops([BallLabel(10, 600, 300, False, "human"), BallLabel(10, 600, 300)], tmp_path, crop=128)
     (_, neg), (_, pos) = ds[0], ds[1]
     assert float(neg.max()) == 0.0 and float(pos.max()) == 1.0
+
+
+def test_learned_detector_cropped_inference_matches_full_coords(tmp_path):
+    det = LearnedBallDetector(brightness_model(tmp_path / "m.onnx"), threshold=0.5, search_threshold=0.5)
+    det.set_roi((40, 20, 600, 340))
+    for u in (290, 305, 320):
+        cands = det.detect_crop(frame_with_dot(u, 180), np.array([315.0, 175.0]), crop_size=128)
+    assert len(cands) == 1
+    np.testing.assert_allclose(cands[0].uv, (320, 180), atol=1)

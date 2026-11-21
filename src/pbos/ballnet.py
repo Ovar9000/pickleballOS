@@ -183,25 +183,28 @@ def train(train_labels: list[BallLabel], val_labels: list[BallLabel], frame_dir:
 
 
 class _Deployable(nn.Module):
-    """Takes the three raw uint8 frames stacked as (1, H, W, 9) and returns probabilities.
+    """Takes the three raw uint8 frames stacked as (1, H, W, 9) and returns float32 probabilities.
 
     Doing the layout change and the /255 inside the graph means the caller only stacks bytes: the
     float conversion of ~27 MB per 720p frame triple was the slowest part of inference in numpy.
     """
 
-    def __init__(self, net: nn.Module):
+    def __init__(self, net: nn.Module, fp16: bool = False):
         super().__init__()
-        self.net = net
+        self.fp16 = fp16
+        self.net = net.half() if fp16 else net
 
     def forward(self, x):
-        return torch.sigmoid(self.net(x.permute(0, 3, 1, 2).float() / 255.0))
+        inp = x.permute(0, 3, 1, 2).to(torch.float16 if self.fp16 else torch.float32) / 255.0
+        return torch.sigmoid(self.net(inp).float())
 
 
-def export_onnx(model: nn.Module, path: str | Path) -> None:
+def export_onnx(model: nn.Module, path: str | Path, fp16: bool = False) -> None:
     dummy = torch.zeros(1, 256, 256, 9, dtype=torch.uint8)
     kwargs = dict(input_names=["frames_u8"], output_names=["heatmap"], opset_version=17,
                   dynamic_axes={"frames_u8": {1: "h", 2: "w"}, "heatmap": {2: "h", 3: "w"}})
+    wrapper = _Deployable(model, fp16=fp16)
     try:
-        torch.onnx.export(_Deployable(model), dummy, str(path), dynamo=False, **kwargs)
+        torch.onnx.export(wrapper, dummy, str(path), dynamo=False, **kwargs)
     except TypeError:  # older torch without the dynamo switch
-        torch.onnx.export(_Deployable(model), dummy, str(path), **kwargs)
+        torch.onnx.export(wrapper, dummy, str(path), **kwargs)

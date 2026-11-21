@@ -151,6 +151,74 @@ def test_ground_point_prefers_ankles_then_box():
     uv, cue = PersonDetection(box, kps, scores).ground_point()
     assert cue == "ankles" and np.allclose(uv, (120, 292))
     scores[RIGHT_ANKLE] = 0.1
-    assert PersonDetection(box, kps, scores).ground_point()[1] == "ankle"
+    uv1, cue1 = PersonDetection(box, kps, scores).ground_point()
+    assert cue1 == "ankle" and np.allclose(uv1, (120, 290))  # centred x, not pulled to one foot
     uv, cue = PersonDetection(box).ground_point()
     assert cue == "box" and np.allclose(uv, (120, 300))
+
+
+def test_coasting_damps_velocity_and_never_crosses_net():
+    # Sprint toward the net at 15 ft/s then vanish for 0.6 s: must damp out and stay on near side.
+    tr = CourtTracker()
+    for i in range(15):
+        t = i / FPS
+        tr.step(t, [m(10.0, 13.0 + 15.0 * t)] if i % 2 == 0 else None)
+    assert "P1" in tr.players()
+    y_before = tr.players()["P1"].xy[1]
+    for i in range(15, 34):  # ~0.63 s coasting (< max_age_s = 0.8)
+        tr.step(i / FPS, [] if i % 2 == 0 else None)
+    p1 = tr.players()["P1"]
+    assert p1.xy[1] < 22.0  # never coasts through the net
+    assert p1.xy[1] - y_before < 5.0  # damped, not 15 ft/s * 0.63 s = 9.5 ft
+    # After max_age_s the ghost expires cleanly rather than blocking slot handover.
+    for i in range(34, 45):
+        tr.step(i / FPS, [] if i % 2 == 0 else None)
+    assert "P1" not in tr.players()
+
+
+def test_coasting_track_reconnects_after_walking_during_short_occlusion():
+    tr = run(CourtTracker(), lambda t: [(10.0, 14.0)], 1.0)
+    p1_id = tr.players()["P1"].id
+    # Occluded for 0.6 s while walking 9 ft back toward the baseline, then reappears.
+    for i in range(30, 48):
+        tr.step(i / FPS, [] if i % 2 == 0 else None)
+    for i in range(48, 54):
+        tr.step(i / FPS, [m(10.0, 5.0)] if i % 2 == 0 else None)
+    assert tr.players()["P1"].id == p1_id
+    assert abs(tr.players()["P1"].xy[1] - 5.0) < 1.5
+
+
+def test_bytetrack_low_score_keeps_confirmed_track_without_spawning_ghost():
+    tr = run(CourtTracker(), lambda t: [(10.0, 10.0)], 1.0)
+    assert list(tr.players()) == ["P1"]
+    # Confirmed track matches a low-score detection (0.2), while an unmatched low-score elsewhere does not spawn.
+    for i in range(30, 60):
+        t = i / FPS
+        if i % 2 == 0:
+            tr.step(t, [Measurement(np.array([10.5, 10.2]), 0.3, det_score=0.2),
+                        Measurement(np.array([5.0, 35.0]), 0.3, det_score=0.2)])
+        else:
+            tr.step(t, None)
+    assert list(tr.players()) == ["P1"]
+    assert abs(tr.players()["P1"].xy[0] - 10.5) < 0.3
+
+
+def test_appearance_histogram_keeps_slot_on_reacquisition():
+    tr = CourtTracker()
+    h_red = np.zeros(128, dtype=np.float32)
+    h_red[0] = 1.0
+    h_blue = np.zeros(128, dtype=np.float32)
+    h_blue[64] = 1.0
+    for i in range(15):
+        t = i / FPS
+        tr.step(t, [Measurement(np.array([5.0, 14.0]), 0.3, hist=h_red),
+                    Measurement(np.array([15.0, 14.0]), 0.3, hist=h_blue)] if i % 2 == 0 else None)
+    # Both vanish long enough to expire, then reappear swapped in x (stacking).
+    for i in range(15, 75):
+        tr.step(i / FPS, [] if i % 2 == 0 else None)
+    for i in range(75, 90):
+        t = i / FPS
+        tr.step(t, [Measurement(np.array([11.0, 14.0]), 0.3, hist=h_red),
+                    Measurement(np.array([9.0, 14.0]), 0.3, hist=h_blue)] if i % 2 == 0 else None)
+    players = tr.players()
+    assert players["P1"].xy[0] > players["P2"].xy[0]  # P1 followed red hist to x=11, P2 followed blue to x=9

@@ -12,8 +12,11 @@ from typing import Protocol
 
 import numpy as np
 
-LEFT_ANKLE, RIGHT_ANKLE = 15, 16
+LEFT_SHOULDER, RIGHT_SHOULDER = 5, 6
 LEFT_WRIST, RIGHT_WRIST = 9, 10
+LEFT_HIP, RIGHT_HIP = 11, 12
+LEFT_KNEE, RIGHT_KNEE = 13, 14
+LEFT_ANKLE, RIGHT_ANKLE = 15, 16
 
 
 @dataclass
@@ -21,25 +24,87 @@ class PersonDetection:
     box: np.ndarray  # (4,) x1, y1, x2, y2 in pixels
     keypoints: np.ndarray | None = None  # (17, 2) COCO order
     kp_scores: np.ndarray | None = None  # (17,)
+    det_score: float = 1.0
 
     def box_bottom(self) -> np.ndarray:
         x1, _, x2, y2 = self.box
         return np.array([(x1 + x2) / 2.0, y2])
 
+    def _pair_mid(self, i: int, j: int, kp_thr: float) -> np.ndarray | None:
+        if self.keypoints is None or self.kp_scores is None:
+            return None
+        if self.kp_scores[i] >= kp_thr and self.kp_scores[j] >= kp_thr:
+            return self.keypoints[[i, j]].mean(axis=0)
+        return None
+
+    def upper_body_point(self, kp_thr: float = 0.4) -> tuple[np.ndarray, str] | None:
+        """Hip or shoulder midpoint for fallback when the net or another player hides the feet."""
+        hips = self._pair_mid(LEFT_HIP, RIGHT_HIP, kp_thr)
+        if hips is not None:
+            return hips, "hips"
+        shoulders = self._pair_mid(LEFT_SHOULDER, RIGHT_SHOULDER, kp_thr)
+        if shoulders is not None:
+            return shoulders, "shoulders"
+        return None
+
     def ground_point(self, kp_thr: float = 0.3) -> tuple[np.ndarray, str]:
         """Image point where the player stands, and which cue produced it.
 
-        Ankle midpoint when both ankles are confident, else the confident ankle, else the box
-        bottom. Ankles sit a few inches above the floor, so this has a small bias away from the
-        camera; whether ankles beat the box bottom is measured in the evaluation, not assumed.
+        Uses the ankle midpoint when both ankles are confident and anatomically below the knees.
+        When only one ankle is confident, pairs its vertical position with the hip/box centre x so
+        wide stances don't jerk sideways. Falls back to upper-body keypoints (projected onto their
+        3D height plane by the caller) if ankles are collapsed onto the knees/net, else box bottom.
         """
         if self.keypoints is not None and self.kp_scores is not None:
             ok = [i for i in (LEFT_ANKLE, RIGHT_ANKLE) if self.kp_scores[i] >= kp_thr]
+            hips = self._pair_mid(LEFT_HIP, RIGHT_HIP, kp_thr)
+            knees = self._pair_mid(LEFT_KNEE, RIGHT_KNEE, kp_thr)
             if len(ok) == 2:
-                return self.keypoints[ok].mean(axis=0), "ankles"
+                ank = self.keypoints[ok].mean(axis=0)
+                if knees is not None:
+                    # Ankles above knees or collapsed onto them -> net/body occlusion.
+                    shin = ank[1] - knees[1]
+                    thigh = (knees[1] - hips[1]) if hips is not None else 0.0
+                    if shin <= 2.0 or (thigh > 6.0 and shin < 0.3 * thigh):
+                        upper = self.upper_body_point(kp_thr)
+                        if upper is not None:
+                            return upper
+                return ank, "ankles"
             if len(ok) == 1:
-                return self.keypoints[ok[0]].copy(), "ankle"
+                ank = self.keypoints[ok[0]]
+                cx = float(hips[0]) if hips is not None else float((self.box[0] + self.box[2]) / 2.0)
+                if knees is not None and ank[1] - knees[1] <= 2.0:
+                    upper = self.upper_body_point(kp_thr)
+                    if upper is not None:
+                        return upper
+                return np.array([cx, float(ank[1])]), "ankle"
+            upper = self.upper_body_point(kp_thr)
+            if upper is not None:
+                return upper
         return self.box_bottom(), "box"
+
+    def body_histogram(self, frame: np.ndarray) -> np.ndarray | None:
+        """In-session HSV torso/shorts colour histogram for occlusion disambiguation (never persisted)."""
+        import cv2
+
+        h_img, w_img = frame.shape[:2]
+        x1, y1, x2, y2 = self.box
+        bw, bh = x2 - x1, y2 - y1
+        if bw < 8 or bh < 16:
+            return None
+        a0 = max(0, int(round(x1 + 0.2 * bw)))
+        a1 = min(w_img, int(round(x2 - 0.2 * bw)))
+        b0 = max(0, int(round(y1 + 0.18 * bh)))
+        b1 = min(h_img, int(round(y1 + 0.72 * bh)))
+        if a1 - a0 < 4 or b1 - b0 < 4:
+            return None
+        hsv = cv2.cvtColor(frame[b0:b1, a0:a1], cv2.COLOR_BGR2HSV)
+        mask = cv2.inRange(hsv, (0, 25, 30), (180, 255, 245))
+        if int(mask.sum()) < 255 * 12:
+            mask = None
+        hist = cv2.calcHist([hsv], [0, 1], mask, [16, 8], [0, 180, 0, 256]).ravel().astype(np.float32)
+        s = float(hist.sum())
+        return hist / s if s > 0 else None
 
 
 class PlayerDetector(Protocol):
@@ -128,19 +193,24 @@ class RtmlibDetector:
         for _ in range(n):
             self.pose(frame, self.detect(frame)[:4])
 
-    def detect(self, frame: np.ndarray) -> np.ndarray:
+    def detect_scored(self, frame: np.ndarray, score_thr: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """Person boxes (N, 4) and confidence scores (N,) above score_thr."""
         import cv2
 
+        thr = self.score_thr if score_thr is None else score_thr
         img, ratio = self._det.preprocess(frame)
         boxes, scores = self._det.inference(img)
         person = scores[0, 0]  # COCO class 0
-        keep = person > self.score_thr
+        keep = person > thr
         b, s = boxes[0][keep] / ratio, person[keep]
         if len(b) == 0:
-            return np.zeros((0, 4))
+            return np.zeros((0, 4)), np.zeros((0,), dtype=np.float64)
         xywh = [[float(x1), float(y1), float(x2 - x1), float(y2 - y1)] for x1, y1, x2, y2 in b]
-        idx = np.asarray(cv2.dnn.NMSBoxes(xywh, s.astype(float).tolist(), self.score_thr, self.nms_thr)).reshape(-1)
-        return b[idx].astype(np.float64)
+        idx = np.asarray(cv2.dnn.NMSBoxes(xywh, s.astype(float).tolist(), thr, self.nms_thr)).reshape(-1)
+        return b[idx].astype(np.float64), s[idx].astype(np.float64)
+
+    def detect(self, frame: np.ndarray) -> np.ndarray:
+        return self.detect_scored(frame)[0]
 
     def pose(self, frame: np.ndarray, boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         if len(boxes) == 0:

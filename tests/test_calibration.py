@@ -148,3 +148,26 @@ def test_cli_calibrate_from_points_file(tmp_path):
     out = tmp_path / "court1.json"
     assert main(["calibrate", "--video", str(frame_path), "--points", str(points_path), "--out", str(out)]) == 0
     assert out.exists() and (tmp_path / "court1_verify.png").exists()
+
+
+def test_radial_distortion_fit_and_round_trip(tmp_path):
+    from pbos.calibration import _distort
+    from pbos.camera3d import Camera3D
+
+    lin = synthetic_points()
+    dist_pts = {k: tuple(_distort([v], IMAGE_SIZE, -0.15)[0]) for k, v in lin.items()}
+    pinhole = Calibration.from_points(dist_pts, IMAGE_SIZE, fit_distortion=False)
+    dist = Calibration.from_points(dist_pts, IMAGE_SIZE, fit_distortion=True)
+    assert abs(dist.k1 - (-0.15)) < 0.02
+    assert dist.error_summary()[0] < pinhole.error_summary()[0] * 0.1
+    # Round-trip image <-> court and save/load preserve k1.
+    p_court = np.array([[4.0, 12.0], [16.0, 34.0]])
+    uv, vis = dist.court_to_image(p_court)
+    assert vis.all()
+    np.testing.assert_allclose(dist.image_to_court(uv), p_court, atol=1e-4)
+    path = tmp_path / "d.json"
+    dist.save(path)
+    loaded = Calibration.load(path)
+    assert abs(loaded.k1 - dist.k1) < 1e-9
+    cam = Camera3D.from_calibration(loaded)
+    assert cam.reprojection_px(loaded) < 1.0
