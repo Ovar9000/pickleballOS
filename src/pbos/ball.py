@@ -809,7 +809,34 @@ class BallTracker:
 def detect_and_track(detector: BallDetector, tracker: BallTracker, frame: np.ndarray, t: float,
                      audio_pop: bool = False, player_xy: np.ndarray | None = None,
                      avoid_boxes=()) -> BallState:
-    """One frame: global detection, a relaxed/cropped second look where the track expects the ball, update."""
+    """One frame: global detection (or adaptive crop-first for NativeMicroBallDetector), update."""
+    if getattr(detector, "adaptive", False) and hasattr(detector, "detect_crop") and hasattr(detector, "detect_full"):
+        if hasattr(frame, "y") and hasattr(frame, "u") and hasattr(frame, "v"):
+            detector.push_yuv420p(frame.y, frame.u, frame.v)
+        else:
+            detector.push_bgr(frame)
+        hint = tracker.search_hint(t)
+        locked = tracker._flight is not None and hint is not None and hint[0] is not None
+        need_refresh = audio_pop or (getattr(detector, "_crop_streak", 0) >= 8)
+        if locked and not need_refresh:
+            uv, radius = hint
+            cands = detector.detect_crop(uv, crop_size=detector.crop_size, thr=detector.threshold)
+            if not any(np.linalg.norm(c.uv - uv) <= radius for c in cands):
+                extra = [c for c in detector.decode_last(detector.search_threshold)
+                         if np.linalg.norm(c.uv - uv) <= radius]
+                cands = extra or cands
+            if not cands:
+                # Crop missed (e.g. abrupt hit/re-acquire): fall back to full court on same frame.
+                cands = detector.detect_full(detector.threshold)
+        else:
+            cands = detector.detect_full(detector.threshold)
+            if hint is not None and hint[0] is not None:
+                uv, radius = hint
+                if not any(np.linalg.norm(c.uv - uv) <= radius for c in cands):
+                    cands = cands + [c for c in detector.decode_last(detector.search_threshold)
+                                     if np.linalg.norm(c.uv - uv) <= radius]
+        return tracker.update(t, cands, audio_pop=audio_pop, player_xy=player_xy, avoid_boxes=avoid_boxes)
+
     cands = detector(frame)
     hint = tracker.search_hint(t)
     if hint is not None and hint[0] is not None:

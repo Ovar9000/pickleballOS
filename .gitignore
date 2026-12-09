@@ -24,3 +24,6 @@ dist/
 
 # Trained models (derived from local, third-party sample footage)
 models/
+
+# Rust build artifacts
+crates/*/target/

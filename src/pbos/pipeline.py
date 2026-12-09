@@ -44,9 +44,12 @@ class TrackConfig:
     mode: str = "lightweight"
     device: str = "cpu"  # cpu | cuda | dml
     threads: int | None = None  # cap CPU threads for inference (emulates smaller machines)
-    ball_model: str | None = None  # learned ball detector ONNX; None = classical detector
+    ball_model: str | None = None  # learned ball detector (.onnx or Rust MicroBallNet .pbm); None = classical
     ball_threshold: float = 0.7  # learned detector: heatmap peak needed to report a candidate
     ball_hybrid: bool = False  # classical global recall + cropped BallNet precision around tracker hint
+    ball_adaptive: bool = True  # for .pbm MicroBallNet: fast 160x160 crop when flight locked, full court on miss
+    crop_det: bool = False  # crop player detector input to calibrated court ROI
+    use_yuv: bool = False  # decode directly to YUV420p via ffmpeg pipe (skips BGR conversion on non-det frames)
     ball_drag_coeff: float = 0.015  # pickleball aerodynamic drag (~0.015 ft^-1); 0 disables drag
     lookahead_s: float = 0.45  # render delay buffer matching ContactFusion.settle_s
     side_margin_ft: float = 4.0  # people further outside the court than this are ignored
@@ -206,19 +209,43 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
     calibration in force (re-aligned after camera moves); evaluation uses it to score what the map shows."""
     cfg = cfg or TrackConfig()
     if detector is None:
-        from .players import RtmlibDetector
+        from .players import RtmlibDetector, court_player_roi
 
-        detector = RtmlibDetector(cfg.mode, cfg.device, threads=cfg.threads)
+        det_roi = court_player_roi(calib) if cfg.crop_det else None
+        detector = RtmlibDetector(cfg.mode, cfg.device, threads=cfg.threads, det_roi=det_roi)
+    elif cfg.crop_det and hasattr(detector, "det_roi") and detector.det_roi is None:
+        from .players import court_player_roi
 
-    cap = cv2.VideoCapture(video)
-    if not cap.isOpened():
-        raise FileNotFoundError(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    total = cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
-    end = min(end if end is not None else total, total)
-    cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000.0)
-    first_frame = int(round(cap.get(cv2.CAP_PROP_POS_FRAMES)))
-    n_frames = int((end - start) * fps)
+        detector.det_roi = court_player_roi(calib)
+
+    yuv_reader = None
+    cap = None
+    if cfg.use_yuv:
+        from .yuv_source import YuvVideoReader
+
+        try:
+            probe = cv2.VideoCapture(video)
+            if not probe.isOpened():
+                raise FileNotFoundError(video)
+            fps = probe.get(cv2.CAP_PROP_FPS) or 30.0
+            total = probe.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+            end = min(end if end is not None else total, total)
+            first_frame = int(round(start * fps))
+            n_frames = int((end - start) * fps)
+            probe.release()
+            yuv_reader = YuvVideoReader(video, start=start, duration=max(end - start, 0.1) + 0.5)
+        except Exception:
+            yuv_reader = None
+    if yuv_reader is None:
+        cap = cv2.VideoCapture(video)
+        if not cap.isOpened():
+            raise FileNotFoundError(video)
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        total = cap.get(cv2.CAP_PROP_FRAME_COUNT) / fps
+        end = min(end if end is not None else total, total)
+        cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000.0)
+        first_frame = int(round(cap.get(cv2.CAP_PROP_POS_FRAMES)))
+        n_frames = int((end - start) * fps)
 
     log = EventLog(db_path) if db_path else None
     sid = log.start_session(calib.court_id, fps, "offline",
@@ -237,7 +264,13 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
     camera_events = []
     active_calib = calib
     camera3d = camera_or_none(calib)
-    if cfg.ball_model and cfg.ball_hybrid:
+    if cfg.ball_model and str(cfg.ball_model).endswith(".pbm"):
+        from .native import NativeMicroBallDetector
+
+        ball_det = NativeMicroBallDetector(
+            cfg.ball_model, threads=cfg.threads, threshold=cfg.ball_threshold, adaptive=cfg.ball_adaptive
+        )
+    elif cfg.ball_model and cfg.ball_hybrid:
         ball_det = HybridBallDetector(BallDetector(), LearnedBallDetector(cfg.ball_model, cfg.device, threshold=cfg.ball_threshold))
     elif cfg.ball_model:
         ball_det = LearnedBallDetector(cfg.ball_model, cfg.device, threshold=cfg.ball_threshold)
@@ -348,21 +381,30 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
     done = 0
     for i in frames:
         t0 = time.perf_counter()
-        ok, frame = cap.read()
+        yuv_frame = None
+        if yuv_reader is not None:
+            yuv_frame = yuv_reader.read()
+            ok = yuv_frame is not None
+            frame = None
+        else:
+            ok, frame = cap.read()
         timings["decode"] += time.perf_counter() - t0
         if not ok:
             break
         t = start + i / fps
+        frame_w = yuv_frame.w if yuv_frame is not None else frame.shape[1]
+        frame_h = yuv_frame.h if yuv_frame is not None else frame.shape[0]
         if sink is None and out_video:
-            sink = VideoSink(out_video, fps, (frame.shape[1], frame.shape[0]), video, start)
+            sink = VideoSink(out_video, fps, (frame_w, frame_h), video, start)
 
+        cam_img = yuv_frame.y if yuv_frame is not None else frame
         t0 = time.perf_counter()
         if monitor is None:
-            monitor = CameraMotionMonitor(frame, calib)
-        elif monitor.scene_changed(frame) or i % cam_every == 0:
+            monitor = CameraMotionMonitor(cam_img, calib)
+        elif monitor.scene_changed(cam_img) or i % cam_every == 0:
             prev_calib = active_calib
             ignore = [tr.box for tr in tracker.players().values() if tr.box is not None]
-            st = monitor.check(frame, ignore_boxes=ignore)
+            st = monitor.check(cam_img, ignore_boxes=ignore)
             if st.status != cam_status:
                 camera_events.append({"t": round(t, 2), "status": st.status, "shift_px": round(st.shift_px, 1),
                                       "inliers": st.inliers})
@@ -379,10 +421,16 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
                 new_roi = detection_roi(active_calib)
                 if new_roi != ball_det.roi:
                     ball_det.set_roi(new_roi)
+                if cfg.crop_det and hasattr(detector, "det_roi"):
+                    from .players import court_player_roi
+
+                    detector.det_roi = court_player_roi(active_calib)
         timings["camera"] += time.perf_counter() - t0
 
         measurements = None
         if i % cfg.det_every == 0 and cam_status != "lost":
+            if frame is None:
+                frame = yuv_frame.to_bgr()
             dets = detect_players(frame, detector, active_calib, cfg, timings)
             t0 = time.perf_counter()
             measurements, c = measure(dets, active_calib, cfg, camera3d=camera3d, frame=frame)
@@ -433,7 +481,10 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
              float(tr.box[2] - 0.15 * (tr.box[2] - tr.box[0])), float(tr.box[1] + 0.28 * (tr.box[3] - tr.box[1])))
             for tr in players.values() if tr.box is not None and not tr.coasting(t)
         ]
-        bs = (detect_and_track(ball_det, ball_tr, frame, t, audio_pop=audio_pop, player_xy=near_player_xy,
+        ball_input = yuv_frame if (yuv_frame is not None and hasattr(ball_det, "push_yuv420p")) else (
+            frame if frame is not None else yuv_frame.to_bgr()
+        )
+        bs = (detect_and_track(ball_det, ball_tr, ball_input, t, audio_pop=audio_pop, player_xy=near_player_xy,
                                avoid_boxes=head_boxes)
               if cam_status != "lost" else ball_tr.update(t, []))
         if bs.uv is not None:
@@ -474,6 +525,8 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         _flush_stats(t - cfg.lookahead_s)
 
         if sink:
+            if frame is None:
+                frame = yuv_frame.to_bgr()
             fresh = t - ball_seen < 0.1
             for slot, tr in players.items():
                 player_paths[slot] = [q for q in player_paths[slot] if t - q[0] < 2.0] + [(t, tr.xy.copy())]
@@ -522,7 +575,10 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
             _emit_rendered(render_buf.popleft())
 
     wall = time.perf_counter() - wall0
-    cap.release()
+    if cap is not None:
+        cap.release()
+    if yuv_reader is not None:
+        yuv_reader.close()
     if sink:
         sink.close()
     derived_stats = None

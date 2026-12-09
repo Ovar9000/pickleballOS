@@ -1,0 +1,17 @@
+[package]
+name = "pbos-core"
+version = "0.1.0"
+edition = "2021"
+description = "SIMD-accelerated YUV420p motion frontend and micro-CNN inference core for pickleballOS"
+
+[lib]
+name = "pbos_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rayon = "1.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

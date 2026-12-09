@@ -133,6 +133,8 @@ def ort_session(model_path: str, device: str = "cpu", threads: int | None = None
     if device == "cuda" and hasattr(ort, "preload_dlls"):
         ort.preload_dlls()  # CUDA + cuDNN from the nvidia-* pip wheels, no system CUDA install needed
     opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    opts.inter_op_num_threads = 1
     if threads:
         opts.intra_op_num_threads = threads
     session = ort.InferenceSession(model_path, sess_options=opts, providers=PROVIDERS[device])
@@ -162,30 +164,95 @@ def strip_nms(onnx_path: str) -> str:
     return out
 
 
+RTMPOSE_TINY_URL = (
+    "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/"
+    "rtmpose-t_simcc-body7_pt-body7_420e-256x192-026a1439_20230504.zip"
+)
+YOLOX_NANO_URL = "https://huggingface.co/hr16/yolox-onnx/resolve/main/yolox_nano.onnx"
+
+
+def _yolox_grids(input_size: tuple[int, int] = (416, 416), strides=(8, 16, 32)) -> tuple[np.ndarray, np.ndarray]:
+    grids, exp_strides = [], []
+    for s in strides:
+        hs, ws = input_size[0] // s, input_size[1] // s
+        xv, yv = np.meshgrid(np.arange(ws, dtype=np.float32), np.arange(hs, dtype=np.float32))
+        g = np.stack((xv, yv), axis=2).reshape(-1, 2)
+        grids.append(g)
+        exp_strides.append(np.full((len(g), 1), float(s), dtype=np.float32))
+    return np.concatenate(grids, axis=0), np.concatenate(exp_strides, axis=0)
+
+
+def _ensure_yolox_nano() -> str:
+    from pathlib import Path
+    import urllib.request
+
+    local = Path("models/yolox_nano.onnx")
+    if local.exists():
+        return str(local)
+    cache = Path.home() / ".cache" / "rtmlib" / "hub" / "checkpoints" / "yolox_nano.onnx"
+    if not cache.exists():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(YOLOX_NANO_URL, cache)
+    return str(cache)
+
+
+def court_player_roi(calib, side_margin_ft: float = 6.0, end_margin_ft: float = 14.0,
+                     head_lift_px: int = 190, pad_px: int = 24) -> tuple[int, int, int, int]:
+    """Tight even-aligned image bounding box covering all on-court players (including heads)."""
+    mask = calib.court_mask(side_margin=side_margin_ft, end_margin=end_margin_ft)
+    ys, xs = np.nonzero(mask)
+    w, h = calib.image_size
+    if len(xs) == 0:
+        return (0, 0, w, h)
+    x0 = max(int(xs.min()) - pad_px, 0) // 2 * 2
+    y0 = max(int(ys.min()) - head_lift_px, 0) // 2 * 2
+    x1 = min(int(xs.max()) + pad_px, w) // 2 * 2
+    y1 = min(int(ys.max()) + pad_px, h) // 2 * 2
+    if x1 - x0 < 64 or y1 - y0 < 64:
+        return (0, 0, w, h)
+    return (x0, y0, x1, y1)
+
+
 class RtmlibDetector:
     """YOLOX person detector + RTMPose (rtmlib, ONNX Runtime, Apache-2.0).
 
-    Models download on first use to ~/.cache/rtmlib. `lightweight` = YOLOX-tiny + RTMPose-s,
-    `balanced` = YOLOX-m + RTMPose-m. `device` is cpu | cuda | dml; `threads` caps CPU threads
-    (used to emulate smaller machines).
+    Models download on first use to ~/.cache/rtmlib. `nano` = YOLOX-nano (0.91M, 1.08 GFLOPs) +
+    RTMPose-t (3.3M, 0.36 GFLOPs), `tiny` = YOLOX-tiny + RTMPose-t, `lightweight` = YOLOX-tiny +
+    RTMPose-s, `balanced` = YOLOX-m + RTMPose-m. `device` is cpu | cuda | dml.
     """
 
     def __init__(self, mode: str = "lightweight", device: str = "cpu", score_thr: float = 0.3,
-                 threads: int | None = None, nms_thr: float = 0.65):
+                 threads: int | None = None, nms_thr: float = 0.65,
+                 det_roi: tuple[int, int, int, int] | None = None):
         # Defaults match what rtmlib's YOLOX files do with their built-in NMS (IoU 0.65, score 0.3).
         from rtmlib import YOLOX, RTMPose
         from rtmlib.tools.solution.body import Body
 
-        cfg = Body.MODE[mode]
+        self._raw_yolox = False
+        self._grids = self._strides = None
+        if mode == "nano":
+            self._raw_yolox = True
+            nano_path = _ensure_yolox_nano()
+            cfg = {"det": nano_path, "det_input_size": (416, 416),
+                   "pose": RTMPOSE_TINY_URL, "pose_input_size": (192, 256)}
+            self._grids, self._strides = _yolox_grids((416, 416))
+        elif mode == "tiny":
+            lw = Body.MODE["lightweight"]
+            cfg = {"det": lw["det"], "det_input_size": lw["det_input_size"],
+                   "pose": RTMPOSE_TINY_URL, "pose_input_size": (192, 256)}
+        else:
+            cfg = Body.MODE[mode]
         self.name = f"rtmlib-{mode}-{device}" + (f"-{threads}t" if threads else "")
         self.score_thr, self.nms_thr = score_thr, nms_thr
+        self.det_roi = det_roi
         self._det = YOLOX(cfg["det"], model_input_size=cfg["det_input_size"], score_thr=score_thr,
                           backend="onnxruntime", device="cpu")
         self._pose = RTMPose(cfg["pose"], model_input_size=cfg["pose_input_size"],
                              backend="onnxruntime", device="cpu")
         # rtmlib builds plain CPU sessions; rebuild them with our device and thread settings, and
-        # run the detector without its built-in NMS (see strip_nms).
-        self._det.session = ort_session(strip_nms(self._det.onnx_model), device, threads)
+        # run the detector without its built-in NMS (see strip_nms) when it has one.
+        det_onnx = self._det.onnx_model if self._raw_yolox else strip_nms(self._det.onnx_model)
+        self._det.session = ort_session(det_onnx, device, threads)
         self._pose.session = ort_session(self._pose.onnx_model, device, threads)
 
     def warmup(self, frame: np.ndarray, n: int = 3) -> None:
@@ -193,18 +260,49 @@ class RtmlibDetector:
         for _ in range(n):
             self.pose(frame, self.detect(frame)[:4])
 
-    def detect_scored(self, frame: np.ndarray, score_thr: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+    def detect_scored(self, frame: np.ndarray, score_thr: float | None = None,
+                      roi: tuple[int, int, int, int] | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Person boxes (N, 4) and confidence scores (N,) above score_thr."""
         import cv2
 
         thr = self.score_thr if score_thr is None else score_thr
-        img, ratio = self._det.preprocess(frame)
-        boxes, scores = self._det.inference(img)
-        person = scores[0, 0]  # COCO class 0
-        keep = person > thr
-        b, s = boxes[0][keep] / ratio, person[keep]
-        if len(b) == 0:
-            return np.zeros((0, 4)), np.zeros((0,), dtype=np.float64)
+        r = self.det_roi if roi is None else roi
+        ox = oy = 0.0
+        src = frame
+        if r is not None:
+            x0, y0, x1, y1 = r
+            src = frame[y0:y1, x0:x1]
+            ox, oy = float(x0), float(y0)
+        img, ratio = self._det.preprocess(src)
+        if self._raw_yolox:
+            inp = np.ascontiguousarray(img.transpose(2, 0, 1)[None], dtype=np.float32)
+            out = self._det.session.run(None, {self._det.session.get_inputs()[0].name: inp})[0][0]
+            person = out[:, 4] * out[:, 5]  # obj * COCO class 0 (person)
+            keep = person > thr
+            if not np.any(keep):
+                return np.zeros((0, 4)), np.zeros((0,), dtype=np.float64)
+            sel = out[keep]
+            s = person[keep]
+            g = self._grids[keep]
+            st = self._strides[keep]
+            xy = (sel[:, :2] + g) * st
+            wh = np.exp(sel[:, 2:4]) * st
+            b = np.empty((len(sel), 4), dtype=np.float32)
+            b[:, 0] = (xy[:, 0] - 0.5 * wh[:, 0]) / ratio
+            b[:, 1] = (xy[:, 1] - 0.5 * wh[:, 1]) / ratio
+            b[:, 2] = (xy[:, 0] + 0.5 * wh[:, 0]) / ratio
+            b[:, 3] = (xy[:, 1] + 0.5 * wh[:, 1]) / ratio
+        else:
+            boxes, scores = self._det.inference(img)
+            person = scores[0, 0]  # COCO class 0
+            keep = person > thr
+            b, s = boxes[0][keep] / ratio, person[keep]
+            if len(b) == 0:
+                return np.zeros((0, 4)), np.zeros((0,), dtype=np.float64)
+        if ox != 0.0 or oy != 0.0:
+            b = b.copy()
+            b[:, [0, 2]] += ox
+            b[:, [1, 3]] += oy
         xywh = [[float(x1), float(y1), float(x2 - x1), float(y2 - y1)] for x1, y1, x2, y2 in b]
         idx = np.asarray(cv2.dnn.NMSBoxes(xywh, s.astype(float).tolist(), thr, self.nms_thr)).reshape(-1)
         return b[idx].astype(np.float64), s[idx].astype(np.float64)

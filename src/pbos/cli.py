@@ -83,7 +83,8 @@ def cmd_track(args) -> int:
     out_video = None if args.no_video else (args.out or f"out/{stem}_track.mp4")
     db = args.db or f"out/{stem}.db"
     cfg = TrackConfig(det_every=args.det_every, mode=args.mode, device=args.device, threads=args.threads,
-                      ball_model=args.ball_model, ball_threshold=args.ball_threshold, ball_hybrid=args.ball_hybrid)
+                      ball_model=args.ball_model, ball_threshold=args.ball_threshold, ball_hybrid=args.ball_hybrid,
+                      ball_adaptive=not args.no_ball_adaptive, crop_det=args.crop_det, use_yuv=args.yuv)
     summary = run_track(args.video, calib, args.start, args.end, out_video, db, cfg)
     summary_path = Path(db).with_name(f"{stem}_track_summary.json")
     summary_path.write_text(json.dumps(summary, indent=2))
@@ -105,7 +106,8 @@ def cmd_stats(args) -> int:
 
 
 # Compute tiers measurable on one machine: (ONNX Runtime device, CPU thread cap).
-TIERS = {"cuda": ("cuda", None), "dml": ("dml", None), "cpu": ("cpu", None), "cpu4": ("cpu", 4), "cpu2": ("cpu", 2)}
+TIERS = {"cuda": ("cuda", None), "dml": ("dml", None), "cpu": ("cpu", None),
+         "cpu4": ("cpu", 4), "cpu2": ("cpu", 2), "cpu1": ("cpu", 1)}
 
 
 def cmd_bench(args) -> int:
@@ -119,14 +121,18 @@ def cmd_bench(args) -> int:
     for tier in args.tiers.split(","):
         device, threads = TIERS[tier]
         try:
-            detector = RtmlibDetector(args.mode, device, threads=threads)
+            from .players import court_player_roi
+
+            det_roi = court_player_roi(calib) if args.crop_det else None
+            detector = RtmlibDetector(args.mode, device, threads=threads, det_roi=det_roi)
         except Exception as e:  # provider not installed, no GPU, ...
             print(f"{tier}: unavailable ({e})")
             continue
         cv2.setNumThreads(threads or default_cv_threads)  # OpenCV work (ball, render) gets the same cap
         detector.warmup(frame)
         cfg = TrackConfig(det_every=args.det_every, mode=args.mode, device=device, threads=threads,
-                          ball_model=args.ball_model)
+                          ball_model=args.ball_model, ball_threshold=args.ball_threshold,
+                          ball_adaptive=not args.no_ball_adaptive, crop_det=args.crop_det, use_yuv=args.yuv)
         s = run_track(args.video, calib, args.start, args.start + args.seconds, None, None, cfg,
                       detector=detector, progress=False)
         ms = s["ms_per_frame"]
@@ -153,11 +159,21 @@ def _parse_ranges(text: str) -> list[tuple[float, float]]:
     return [tuple(float(x) for x in part.split("-")) for part in text.split(",") if part]
 
 
-def _ball_detector_factory(kind: str, calib: Calibration, model: str | None, device: str):
+def _ball_detector_factory(kind: str, calib: Calibration, model: str | None, device: str,
+                           threshold: float | None = None, adaptive: bool = False):
     """A function returning a reset detector, reusing one instance (ONNX sessions are slow to build)."""
     from .ball import BallDetector, LearnedBallDetector, detection_roi
 
-    det = LearnedBallDetector(model, device) if kind == "learned" else BallDetector()
+    if kind == "learned" and model and str(model).endswith(".pbm"):
+        from .native import NativeMicroBallDetector
+
+        det = NativeMicroBallDetector(
+            model, threshold=0.5 if threshold is None else threshold, adaptive=adaptive
+        )
+    elif kind == "learned":
+        det = LearnedBallDetector(model, device, threshold=0.7 if threshold is None else threshold)
+    else:
+        det = BallDetector()
     roi = detection_roi(calib)
 
     def make():
@@ -253,13 +269,16 @@ def cmd_ball_eval(args) -> int:
     results["classical"] = evaluate(args.video, labels, _ball_detector_factory("classical", calib, None, "cpu"))
     if args.ball_model:
         results["learned"] = evaluate(args.video, labels,
-                                      _ball_detector_factory("learned", calib, args.ball_model, args.device))
+                                      _ball_detector_factory("learned", calib, args.ball_model, args.device,
+                                                             threshold=args.ball_threshold, adaptive=False))
     if args.tracking:
         results["classical_tracked"] = evaluate_tracking(args.video, labels, calib,
                                                          _ball_detector_factory("classical", calib, None, "cpu"))
         if args.ball_model:
             results["learned_tracked"] = evaluate_tracking(
-                args.video, labels, calib, _ball_detector_factory("learned", calib, args.ball_model, args.device))
+                args.video, labels, calib,
+                _ball_detector_factory("learned", calib, args.ball_model, args.device,
+                                       threshold=args.ball_threshold, adaptive=args.ball_adaptive))
     print(json.dumps(results, indent=2))
     if args.out:
         Path(args.out).write_text(json.dumps(results, indent=2))
@@ -343,14 +362,18 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--db", help="SQLite event log (default: out/<video>.db)")
     t.add_argument("--no-video", action="store_true", help="skip rendering; positions and stats only")
     t.add_argument("--det-every", type=int, default=2, help="run detector + pose every N frames")
-    t.add_argument("--mode", default="lightweight", choices=["lightweight", "balanced", "performance"])
+    t.add_argument("--mode", default="lightweight", choices=["nano", "tiny", "lightweight", "balanced", "performance"])
     t.add_argument("--device", default="cpu", choices=["cpu", "cuda", "dml"],
                    help="cuda needs onnxruntime-gpu, dml needs onnxruntime-directml")
     t.add_argument("--threads", type=int, help="cap CPU inference threads")
-    t.add_argument("--ball-model", help="learned ball detector ONNX (from pbos ball-train); default classical")
+    t.add_argument("--ball-model", help="learned ball detector (.onnx or Rust MicroBallNet .pbm); default classical")
     t.add_argument("--ball-threshold", type=float, default=0.7, help="learned detector peak threshold")
     t.add_argument("--ball-hybrid", action="store_true",
                    help="classical global recall + fast 256x256 cropped BallNet precision around tracker hint")
+    t.add_argument("--no-ball-adaptive", action="store_true",
+                   help="for .pbm MicroBallNet, force full-court inference every frame instead of adaptive crop-first")
+    t.add_argument("--crop-det", action="store_true", help="crop player detector input to calibrated court ROI")
+    t.add_argument("--yuv", action="store_true", help="decode directly to YUV420p via ffmpeg pipe")
     t.set_defaults(func=cmd_track)
 
     st = sub.add_parser("stats", help="derive shots and match stats from an event-log SQLite file")
@@ -367,8 +390,12 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--seconds", type=float, default=20.0)
     b.add_argument("--tiers", default="cuda,cpu,cpu4,cpu2", help=f"comma list from {sorted(TIERS)}")
     b.add_argument("--det-every", type=int, default=2)
-    b.add_argument("--mode", default="lightweight", choices=["lightweight", "balanced", "performance"])
-    b.add_argument("--ball-model", help="benchmark with the learned ball detector")
+    b.add_argument("--mode", default="lightweight", choices=["nano", "tiny", "lightweight", "balanced", "performance"])
+    b.add_argument("--ball-model", help="benchmark with the learned ball detector (.onnx or .pbm)")
+    b.add_argument("--ball-threshold", type=float, default=0.5)
+    b.add_argument("--no-ball-adaptive", action="store_true")
+    b.add_argument("--crop-det", action="store_true")
+    b.add_argument("--yuv", action="store_true")
     b.add_argument("--out")
     b.set_defaults(func=cmd_bench)
 
@@ -410,6 +437,8 @@ def build_parser() -> argparse.ArgumentParser:
     be.add_argument("--calib", required=True)
     be.add_argument("--labels", required=True)
     be.add_argument("--ball-model")
+    be.add_argument("--ball-threshold", type=float, help="override learned detector threshold")
+    be.add_argument("--ball-adaptive", action="store_true", help="evaluate .pbm model in adaptive crop-first mode")
     be.add_argument("--device", default="cpu", choices=["cpu", "cuda", "dml"])
     be.add_argument("--limit", type=int, help="evaluate an evenly spaced subset of this size")
     be.add_argument("--range", help="only labels in this time window, e.g. 380-460 (the held-out window)")
@@ -432,7 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--calib", required=True, help="calibration to evaluate (labels are pixels, so any calibration works)")
     pe.add_argument("--labels", required=True)
     pe.add_argument("--det-every", type=int, default=2)
-    pe.add_argument("--mode", default="lightweight", choices=["lightweight", "balanced", "performance"])
+    pe.add_argument("--mode", default="lightweight", choices=["nano", "tiny", "lightweight", "balanced", "performance"])
     pe.add_argument("--device", default="cpu", choices=["cpu", "cuda", "dml"])
     pe.add_argument("--lead", type=float, default=3.0, help="seconds of tracking before the first labelled frame")
     pe.add_argument("--max-match-ft", type=float, default=6.0, help="a map position further away counts as a miss")
