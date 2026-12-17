@@ -187,52 +187,95 @@ def draw_court_map(img: np.ndarray, players: dict[str, np.ndarray], x: int, y: i
     _text(img, "CAMERA SIDE", (x + w // 2 - 32, y + h - 6), 0.32, MUTED)
 
 
-def draw_distance_panel(img: np.ndarray, distances: dict[str, float], x: int, y: int) -> None:
-    """distances: slot -> metres."""
-    w, h = 250, 34 + 26 * 4 + 10
+def draw_score_card(img: np.ndarray, score: dict | None, x: int, y: int) -> None:
+    """Compact estimated doubles scoreboard (Team A = P1/P2 near, Team B = P3/P4 far)."""
+    w, h = 250, 72
     _panel(img, x, y, w, h)
-    _text(img, "DISTANCE COVERED", (x + 12, y + 20), 0.5, TEXT, 1)
-    _text(img, "SESSION - COURT ESTIMATE", (x + 12, y + 34), 0.33, MUTED)
+    tag = "SCORE - EST." if (not score or score.get("estimated", True)) else "SCORE"
+    callout = score.get("callout", "0-0-2") if score else "0-0-2"
+    _text(img, tag, (x + 12, y + 17), 0.42, TEXT, 1)
+    _text(img, callout, (x + 172, y + 18), 0.46, BALL, 1)
+    srv = score.get("serving_team", "A") if score else "A"
+    sa = score.get("score_a", 0) if score else 0
+    sb = score.get("score_b", 0) if score else 0
+    # Team A (near P1/P2)
+    if srv == "A":
+        cv2.circle(img, (x + 14, y + 38), 3, BALL, -1, cv2.LINE_AA)
+    _text(img, "TEAM A (P1/P2)", (x + 24, y + 42), 0.44, SLOT_COLORS["P1"])
+    _text(img, str(sa), (x + 214, y + 43), 0.56, TEXT, 2)
+    # Team B (far P3/P4)
+    if srv == "B":
+        cv2.circle(img, (x + 14, y + 60), 3, BALL, -1, cv2.LINE_AA)
+    _text(img, "TEAM B (P3/P4)", (x + 24, y + 64), 0.44, SLOT_COLORS["P3"])
+    _text(img, str(sb), (x + 214, y + 65), 0.56, TEXT, 2)
+
+
+def draw_distance_panel(img: np.ndarray, distances: dict[str, float], x: int, y: int,
+                        effort: dict[str, dict] | None = None) -> None:
+    """distances: slot -> metres; optional effort: slot -> {effort_index, sprints, peak_speed_kmh}."""
+    w, h = 250, 38 + 27 * 4 + 8
+    _panel(img, x, y, w, h)
+    _text(img, "PLAYER EFFORT", (x + 12, y + 18), 0.48, TEXT, 1)
+    _text(img, "DIST  |  SPRINTS  |  HUSTLE", (x + 12, y + 32), 0.31, MUTED)
     for i, slot in enumerate(("P1", "P2", "P3", "P4")):
-        yy = y + 58 + 26 * i
-        cv2.circle(img, (x + 18, yy - 5), 4, SLOT_COLORS[slot], -1, cv2.LINE_AA)
-        _text(img, slot, (x + 30, yy), 0.5, TEXT)
-        val = f"~{distances[slot]:.0f}" if slot in distances else "--"
-        _text(img, val, (x + 150, yy), 0.62, SLOT_COLORS[slot] if slot in distances else MUTED, 2)
-        _text(img, "m", (x + 215, yy), 0.42, MUTED)
+        yy = y + 56 + 27 * i
+        col = SLOT_COLORS[slot] if slot in distances else MUTED
+        cv2.circle(img, (x + 16, yy - 5), 4, SLOT_COLORS[slot], -1, cv2.LINE_AA)
+        _text(img, slot, (x + 26, yy), 0.46, TEXT)
+        val = f"~{distances[slot]:.0f}m" if slot in distances else "--"
+        _text(img, val, (x + 62, yy), 0.48, col, 1)
+        ef = (effort or {}).get(slot)
+        if ef is not None:
+            sp = f"{ef.get('sprints', 0)}sp"
+            _text(img, sp, (x + 124, yy), 0.40, MUTED)
+            idx = int(ef.get("effort_index", 0))
+            bx0, by0, bw, bh = x + 166, yy - 10, 50, 8
+            cv2.rectangle(img, (bx0, by0), (bx0 + bw, by0 + bh), (55, 55, 55), -1)
+            fill = max(1, int(round(bw * min(max(idx, 0), 100) / 100.0)))
+            cv2.rectangle(img, (bx0, by0), (bx0 + fill, by0 + bh), SLOT_COLORS[slot], -1)
+            _text(img, f"{idx}", (x + 222, yy), 0.40, TEXT)
+        else:
+            _text(img, "--", (x + 180, yy), 0.42, MUTED)
 
 
 def render_frame(frame: np.ndarray, calib: Calibration, players: dict[str, dict], distances: dict[str, float],
                  camera_status: str = "steady", ball: dict | None = None,
-                 rally: dict | None = None) -> np.ndarray:
+                 rally: dict | None = None, score: dict | None = None,
+                 effort: dict[str, dict] | None = None) -> np.ndarray:
     """players: slot -> {"xy": court ft, "box": px box or None, "trail": recent court ft positions}.
     distances: slot -> metres covered.
     ball: {"uv", "trail", "xy" (estimated ground track or None), "z" (height ft), "map_trail" (recent
     ground track), "kmh", "bounces": [(xy, alpha)]}."""
     img = frame.copy()
     coasting_slots = {s for s, p in players.items() if p.get("coasting")}
-    for slot, p in players.items():
-        color = _fade(SLOT_COLORS[slot], 0.45, (40, 40, 40)) if slot in coasting_slots else SLOT_COLORS[slot]
-        draw_floor_ring(img, calib, p["xy"], color)
-    for slot, p in players.items():
-        if p.get("box") is not None and slot not in coasting_slots:
-            draw_tag(img, p["box"], slot, SLOT_COLORS[slot])
+    if camera_status != "lost":
+        for slot, p in players.items():
+            color = _fade(SLOT_COLORS[slot], 0.45, (40, 40, 40)) if slot in coasting_slots else SLOT_COLORS[slot]
+            draw_floor_ring(img, calib, p["xy"], color)
+        for slot, p in players.items():
+            if p.get("box") is not None and slot not in coasting_slots:
+                draw_tag(img, p["box"], slot, SLOT_COLORS[slot])
     H, W = img.shape[:2]
     ball = ball or {}
-    if ball:
+    if ball and camera_status != "lost":
         draw_ball(img, ball.get("uv"), ball.get("trail", []), ball.get("predicted_uv"))
     draw_speed_card(img, ball.get("kmh"), W - 16 - 250, 170)
     draw_rally_card(img, rally, W - 16 - 250, 272)
-    draw_distance_panel(img, distances, 16, H - 160)
+    draw_score_card(img, score, 16, H - 246)
+    draw_distance_panel(img, distances, 16, H - 168, effort=effort)
     # Fill the space under the cards: 4.5 px/ft on 720p (fits expanded run-off margins), scaled with frame height.
     px_per_ft = 4.5 * H / 720
     mw, mh = map_size(px_per_ft)
-    draw_court_map(img, {s: p["xy"] for s, p in players.items()}, W - 16 - mw, H - 16 - mh, px_per_ft,
-                   ball_xy=ball.get("xy"), bounces=ball.get("bounces", ()), ball_z=ball.get("z"),
-                   ball_trail=ball.get("map_trail", ()),
-                   player_trails={s: p["trail"] for s, p in players.items() if p.get("trail")},
-                   coasting_slots=coasting_slots, ball_coasted=bool(ball.get("coasted")),
-                   hitter_pulses=ball.get("hitter_pulses"))
+    map_players = {} if camera_status == "lost" else {s: p["xy"] for s, p in players.items()}
+    draw_court_map(img, map_players, W - 16 - mw, H - 16 - mh, px_per_ft,
+                   ball_xy=None if camera_status == "lost" else ball.get("xy"),
+                   bounces=() if camera_status == "lost" else ball.get("bounces", ()),
+                   ball_z=None if camera_status == "lost" else ball.get("z"),
+                   ball_trail=() if camera_status == "lost" else ball.get("map_trail", ()),
+                   player_trails={} if camera_status == "lost" else {s: p["trail"] for s, p in players.items() if p.get("trail")},
+                   coasting_slots=set() if camera_status == "lost" else coasting_slots,
+                   ball_coasted=bool(ball.get("coasted")),
+                   hitter_pulses={} if camera_status == "lost" else ball.get("hitter_pulses"))
     footer = "ESTIMATED MOTION - pickleballOS"
     if camera_status == "rebased":
         footer = "CAMERA MOVED - CALIBRATION RE-ALIGNED - " + footer

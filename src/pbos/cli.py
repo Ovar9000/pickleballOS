@@ -168,7 +168,7 @@ def _ball_detector_factory(kind: str, calib: Calibration, model: str | None, dev
         from .native import NativeMicroBallDetector
 
         det = NativeMicroBallDetector(
-            model, threshold=0.5 if threshold is None else threshold, adaptive=adaptive
+            model, threshold=0.65 if threshold is None else threshold, adaptive=adaptive
         )
     elif kind == "learned":
         det = LearnedBallDetector(model, device, threshold=0.7 if threshold is None else threshold)
@@ -367,7 +367,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="cuda needs onnxruntime-gpu, dml needs onnxruntime-directml")
     t.add_argument("--threads", type=int, help="cap CPU inference threads")
     t.add_argument("--ball-model", help="learned ball detector (.onnx or Rust MicroBallNet .pbm); default classical")
-    t.add_argument("--ball-threshold", type=float, default=0.7, help="learned detector peak threshold")
+    t.add_argument("--ball-threshold", type=float, default=None,
+                   help="learned detector peak threshold (default 0.65 for .pbm, 0.7 for .onnx)")
     t.add_argument("--ball-hybrid", action="store_true",
                    help="classical global recall + fast 256x256 cropped BallNet precision around tracker hint")
     t.add_argument("--no-ball-adaptive", action="store_true",
@@ -392,7 +393,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--det-every", type=int, default=2)
     b.add_argument("--mode", default="lightweight", choices=["nano", "tiny", "lightweight", "balanced", "performance"])
     b.add_argument("--ball-model", help="benchmark with the learned ball detector (.onnx or .pbm)")
-    b.add_argument("--ball-threshold", type=float, default=0.5)
+    b.add_argument("--ball-threshold", type=float, default=None)
     b.add_argument("--no-ball-adaptive", action="store_true")
     b.add_argument("--crop-det", action="store_true")
     b.add_argument("--yuv", action="store_true")

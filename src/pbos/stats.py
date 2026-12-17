@@ -20,6 +20,7 @@ from statistics import median
 
 from . import court
 from .eventlog import EventLog
+from .scoring import DoublesScorekeeper, estimate_rally_outcome
 from .tracking import DistanceMeter
 
 
@@ -215,7 +216,7 @@ def compute_stats(rallies: list[RallyRow], shots: list[Shot], positions: list[Po
     by_ts: dict[float, dict[str, tuple[float, float]]] = defaultdict(dict)
 
     for p in positions:
-        meters[p.slot].add((p.court_x, p.court_y), p.ts)
+        meters[p.slot].add((p.court_x, p.court_y), p.ts, in_rally=_in_any_rally(p.ts, rallies))
         pos_by_slot[p.slot].append(p)
     for p in active_pos:
         active_by_slot[p.slot].append(p)
@@ -297,11 +298,32 @@ def compute_stats(rallies: list[RallyRow], shots: list[Shot], positions: list[Po
                 errors_by_slot[last.hitter_slot] += 1
 
     speeds = [s.speed_kmh_est for s in shots if s.speed_kmh_est is not None]
+    shots_by_slot = Counter(s.hitter_slot for s in shots if s.hitter_slot)
+    scorekeeper = DoublesScorekeeper()
+    for r in rallies:
+        r_shots = shots_by_rally.get(r.id, [])
+        srv = r_shots[0].hitter_slot if r_shots else None
+        if r.winner_team in ("A", "B"):
+            scorekeeper.on_rally_end(r.winner_team, server_slot=srv, end_reason="confirmed", source="scorer")
+        elif r_shots:
+            last = r_shots[-1]
+            bounces = [last.bounce_xy] if last.bounce_xy is not None else []
+            if last.result == "double_bounce_est" and last.bounce_xy is not None:
+                bounces = [last.bounce_xy, last.bounce_xy]
+            out_est = estimate_rally_outcome(last.hitter_slot, last.hitter_xy, bounces, last.possible_nvz_fault)
+            scorekeeper.on_rally_end(out_est.winner_team, server_slot=srv, end_reason=out_est.end_reason,
+                                     source="auto")
+    player_effort = {
+        s: {**m.effort_summary(shots=shots_by_slot.get(s, 0)), "shots": shots_by_slot.get(s, 0)}
+        for s, m in sorted(meters.items())
+    }
     return {
         "rallies": len(rallies),
         "shots": len(shots),
         "shot_types": dict(Counter(s.shot_type for s in shots)),
+        "score_est": scorekeeper.state_dict(),
         "distance_m_est": {s: round(m.total_ft * court.FT_TO_M, 1) for s, m in sorted(meters.items())},
+        "player_effort": player_effort,
         "kitchen_occupancy": kitchen_occ,
         "kitchen_arrival_s": {
             "returns": return_count,

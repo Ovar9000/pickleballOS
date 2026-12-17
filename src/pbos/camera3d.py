@@ -90,6 +90,21 @@ class Camera3D:
         p = self.image_to_plane([[u - 0.5, v], [u + 0.5, v], [u, v - 0.5], [u, v + 0.5]], z_ft)
         return np.column_stack([p[1] - p[0], p[3] - p[2]])
 
+    def height_over_point(self, uv, xy) -> float | None:
+        """Closed-form 3D height z (ft) above court point (x, y) whose ray best matches pixel uv."""
+        u, v = self.undistort([uv])[0]
+        x, y = float(xy[0]), float(xy[1])
+        P = self.P
+        r0 = P[0] - float(u) * P[2]
+        r1 = P[1] - float(v) * P[2]
+        a0, b0 = float(r0[2]), float(r0[0] * x + r0[1] * y + r0[3])
+        a1, b1 = float(r1[2]), float(r1[0] * x + r1[1] * y + r1[3])
+        denom = a0 * a0 + a1 * a1
+        if denom < 1e-12:
+            return None
+        z = -(a0 * b0 + a1 * b1) / denom
+        return float(z) if np.isfinite(z) else None
+
     @classmethod
     def from_calibration(cls, calib: Calibration) -> Camera3D:
         w, h = calib.image_size

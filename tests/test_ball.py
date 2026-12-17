@@ -225,3 +225,75 @@ def test_detector_finds_neon_lime_ball_and_tracker_skips_head_box():
     tr = BallTracker(calib, Camera3D.from_calibration(calib), acquire_mask=np.full((H, W), 255, np.uint8))
     st = tr.update(0.0, found, avoid_boxes=[(450, 270, 500, 330)])
     assert st.uv is None  # candidate inside player head box does not seed a new track
+
+
+def test_two_endpoint_anchor_stabilizes_short_flat_volley_in_tracker():
+    # A bounce followed by a 4-frame fast flat kitchen volley to a receiver: two-endpoint
+    # anchoring solves the 4-frame volley in 3D inside tracker.flights even though len < min_fit.
+    truth = true_camera()
+    calib = calib_from(truth)
+    cam = Camera3D.from_calibration(calib)
+    a = Flight(0.0, np.array([10.0, 32.0, 3.0]), np.array([0.0, -24.0, 7.0]), 0.0)
+    t_hit1 = 0.6
+    p_hit1 = a.position(t_hit1)
+    b = Flight(t_hit1, p_hit1, np.array([2.0, 40.0, 2.0]), 0.0)
+    t_hit2 = t_hit1 + 4 / FPS
+    p_hit2 = b.position(t_hit2)
+    c = Flight(t_hit2, p_hit2, np.array([-3.0, -28.0, 5.0]), 0.0)
+
+    tr = BallTracker(calib, cam, acquire_mask=np.full((H, W), 255, np.uint8))
+    volley_seg_id = None
+    for k in range(int((t_hit2 + 0.35) * FPS)):
+        t = k / FPS
+        if t < t_hit1:
+            X, pxy = a.position(t), None
+        elif t < t_hit2:
+            X, pxy = b.position(t), p_hit1[:2] if t < t_hit1 + 2 / FPS else p_hit2[:2]
+        else:
+            X, pxy = c.position(t), p_hit2[:2]
+        uv = truth.project(X)[0]
+        st = tr.update(t, [BallCandidate(uv, 80.0)], audio_pop=(abs(t - t_hit1) <= 0.05 or abs(t - t_hit2) <= 0.05),
+                       player_xy=pxy)
+        if t_hit1 + 0.5 / FPS < t < t_hit2 - 0.5 / FPS:
+            volley_seg_id = st.seg_id
+    assert volley_seg_id is not None and volley_seg_id in tr.flights
+    mid_t = 0.5 * (t_hit1 + t_hit2)
+    assert np.linalg.norm(tr.flights[volley_seg_id].position(mid_t) - b.position(mid_t)) < 3.5
+
+
+def test_tracker_does_not_hijack_ball_after_hit_or_coast_underground():
+    truth = true_camera()
+    calib = calib_from(truth)
+    cam = Camera3D.from_calibration(calib)
+    # Main ball flies from near to far, then bounces/reverses; meanwhile a 6-frame decoy flies elsewhere.
+    a = Flight(0.0, np.array([6.0, 8.0, 3.0]), np.array([0.0, 26.0, 7.0]), 0.0)
+    t_hit = 0.45
+    p_hit = a.position(t_hit)
+    b = Flight(t_hit, p_hit, np.array([1.0, -24.0, 8.0]), 0.0)
+    decoy = Flight(0.25, np.array([17.0, 35.0, 3.0]), np.array([-2.0, -18.0, 6.0]), 0.0)
+
+    tr = BallTracker(calib, cam, acquire_mask=np.full((H, W), 255, np.uint8))
+    for k in range(int(0.75 * FPS)):
+        t = k / FPS
+        real_X = a.position(t) if t < t_hit else b.position(t)
+        real_uv = truth.project(real_X)[0]
+        cands = [BallCandidate(real_uv, 80.0)]
+        if t >= 0.25:
+            cands.append(BallCandidate(truth.project(decoy.position(t))[0], 80.0))
+        st = tr.update(t, cands)
+        if t >= t_hit + 2 / FPS:
+            assert st.uv is not None
+            assert np.linalg.norm(st.uv - real_uv) < 5.0  # stayed on real ball, not hijacked by decoy!
+
+    # Now make the ball disappear right as it plunges below the floor: coasting must stop at z < -0.15.
+    tr2 = BallTracker(calib, cam, acquire_mask=np.full((H, W), 255, np.uint8))
+    drop = Flight(0.0, np.array([10.0, 20.0, 6.0]), np.array([0.0, 10.0, -8.0]), 0.0)
+    for k in range(10):
+        t = k / FPS
+        X = drop.position(t)
+        if X[2] > 0.2:
+            tr2.update(t, [BallCandidate(truth.project(X)[0], 80.0)])
+    # Coast far past ground impact
+    st_under = tr2.update(1.0, [])
+    assert st_under.predicted_uv is None
+

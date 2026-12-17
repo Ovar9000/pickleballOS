@@ -32,10 +32,36 @@ from .camera3d import Camera3D, CameraModelError, net_top_points
 from .camera_motion import CameraMotionMonitor
 from .eventlog import EventLog
 from .fusion import ContactFusion, PlayerSnapshot, RallyTracker
-from .players import LEFT_ANKLE, LEFT_WRIST, RIGHT_ANKLE, RIGHT_WRIST, PersonDetection, PlayerDetector
+from .players import (
+    LEFT_ANKLE,
+    LEFT_HIP,
+    LEFT_SHOULDER,
+    LEFT_WRIST,
+    RIGHT_ANKLE,
+    RIGHT_HIP,
+    RIGHT_SHOULDER,
+    RIGHT_WRIST,
+    PersonDetection,
+    PlayerDetector,
+)
 from .render import render_frame
+from .scoring import DoublesScorekeeper, estimate_rally_outcome
 from .stats import analyze_db
-from .tracking import CourtTracker, DistanceMeter, Measurement
+from .tracking import CourtTracker, DistanceMeter, FixedLagSmoother, Measurement
+
+
+@dataclass
+class _SmoothedTrack:
+    """Lightweight duck-typed Track carrying RTS-smoothed court coordinates."""
+
+    id: int
+    slot: str
+    xy: np.ndarray
+    last_update: float
+    box: np.ndarray | None = None
+
+    def coasting(self, t: float, max_fresh_s: float = 0.15) -> bool:
+        return (t - self.last_update) > max_fresh_s
 
 
 @dataclass
@@ -45,7 +71,7 @@ class TrackConfig:
     device: str = "cpu"  # cpu | cuda | dml
     threads: int | None = None  # cap CPU threads for inference (emulates smaller machines)
     ball_model: str | None = None  # learned ball detector (.onnx or Rust MicroBallNet .pbm); None = classical
-    ball_threshold: float = 0.7  # learned detector: heatmap peak needed to report a candidate
+    ball_threshold: float | None = None  # learned peak threshold (None -> 0.65 for .pbm, 0.7 for .onnx)
     ball_hybrid: bool = False  # classical global recall + cropped BallNet precision around tracker hint
     ball_adaptive: bool = True  # for .pbm MicroBallNet: fast 160x160 crop when flight locked, full court on miss
     crop_det: bool = False  # crop player detector input to calibrated court ROI
@@ -59,10 +85,11 @@ class TrackConfig:
     kp_thr: float = 0.3
     ankle_sigma_px: float = 2.0
     box_sigma_px: float = 4.0
-    ankle_height_ft: float = 0.35  # shoe-to-ankle height; removes radial bias on low cameras
-    hip_height_ft: float = 3.0
-    shoulder_height_ft: float = 4.5
+    ankle_height_ft: float = 0.25  # shoe/malleolus height; removes radial bias without pulling far baseline in
+    hip_height_ft: float = 2.65  # athletic pickleball ready-stance hip height (measured ~2.55-2.75 ft)
+    shoulder_height_ft: float = 4.2
     low_det_thr: float = 0.15  # ByteTrack stage-2 threshold for partially occluded players
+    player_max_age_s: float = 1.4  # bridges partner occlusions on oblique cameras (velocity damps to ~0 by 0.5 s)
 
 
 class VideoSink:
@@ -115,22 +142,34 @@ def _net_band_v(calib: Calibration, camera3d: Camera3D | None, u: float) -> tupl
     return float(np.interp(u, xt, yt)), float(np.interp(u, xg, yg))
 
 
+def _box_iou(a: np.ndarray, b: np.ndarray) -> float:
+    x0, y0 = max(float(a[0]), float(b[0])), max(float(a[1]), float(b[1]))
+    x1, y1 = min(float(a[2]), float(b[2])), min(float(a[3]), float(b[3]))
+    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if inter <= 0.0:
+        return 0.0
+    ua = max(0.0, float(a[2] - a[0])) * max(0.0, float(a[3] - a[1]))
+    ub = max(0.0, float(b[2] - b[0])) * max(0.0, float(b[3] - b[1]))
+    return inter / max(ua + ub - inter, 1e-6)
+
+
 def measure(dets: list[PersonDetection], calib: Calibration, cfg: TrackConfig,
             camera3d: Camera3D | None = None, frame: np.ndarray | None = None) -> tuple[list[Measurement], Counter]:
     out, cues = [], Counter()
-    for d in dets:
+    # Process highest-confidence detections first so duplicate/partial boxes on the same player are suppressed.
+    for d in sorted(dets, key=lambda x: -x.det_score):
         uv, cue = d.ground_point(cfg.kp_thr)
         if camera3d is not None and cue in ("ankles", "ankle") and d.kp_scores is not None:
             rough_xy = calib.image_to_court([uv])[0]
             band = _net_band_v(calib, camera3d, float(uv[0]))
             min_ank = min(d.kp_scores[k] for k in (LEFT_ANKLE, RIGHT_ANKLE) if d.kp_scores[k] >= cfg.kp_thr)
             # Only treat far-court ankles as net-occluded when they actually fall inside the projected
-            # net mesh strip [v_top, v_ground] (never when clearly visible above the net on elevated cams).
+            # net mesh strip AND are weak/clipped (preserve good visible ankles seen through mesh).
             if rough_xy[1] > court.NET_Y - 1.0 and band is not None:
                 v_top, v_gnd = band
                 in_mesh = (v_top - 4.0) <= uv[1] <= (v_gnd + 4.0)
-                if in_mesh and (uv[1] <= v_top + 6.0 or min_ank < 0.6):
-                    upper = d.upper_body_point(max(cfg.kp_thr, 0.45))
+                if in_mesh and (uv[1] <= v_top + 2.0 or min_ank < 0.42):
+                    upper = d.upper_body_point(max(cfg.kp_thr, 0.50))
                     if upper is not None:
                         uv, cue = upper
 
@@ -152,21 +191,34 @@ def measure(dets: list[PersonDetection], calib: Calibration, cfg: TrackConfig,
 
         if not np.all(np.isfinite(xy)) or not court.in_court(*xy, side_margin=cfg.side_margin_ft, end_margin=cfg.end_margin_ft):
             continue
+        # Suppress duplicate overlapping detections on the same player.
+        if any(m.box is not None and _box_iou(d.box, m.box) > 0.45 and np.linalg.norm(xy - m.xy) < 2.5 for m in out):
+            continue
         if cue == "ankles":
             su = sv = cfg.ankle_sigma_px
         elif cue == "ankle":
             su, sv = cfg.ankle_sigma_px * 1.8, cfg.ankle_sigma_px * 1.2
         elif cue == "hips":
-            su = sv = cfg.box_sigma_px * 1.25
-        elif cue == "shoulders":
             su = sv = cfg.box_sigma_px * 1.5
+        elif cue == "shoulders":
+            su = sv = cfg.box_sigma_px * 1.8
         else:
             su = sv = cfg.box_sigma_px
         cov = J @ np.diag([su**2, sv**2]) @ J.T + np.eye(2) * (0.15**2)
         sigma_ft = float(np.sqrt(0.5 * np.trace(cov)))
+        z_hip_obs = z_sh_obs = None
+        if camera3d is not None and cue == "ankles" and d.keypoints is not None and d.kp_scores is not None:
+            kp_hi = max(cfg.kp_thr, 0.45)
+            hips_uv = d._pair_mid(LEFT_HIP, RIGHT_HIP, kp_hi)
+            if hips_uv is not None:
+                z_hip_obs = camera3d.height_over_point(hips_uv, xy)
+            sh_uv = d._pair_mid(LEFT_SHOULDER, RIGHT_SHOULDER, kp_hi)
+            if sh_uv is not None:
+                z_sh_obs = camera3d.height_over_point(sh_uv, xy)
         hist = d.body_histogram(frame) if frame is not None else None
         out.append(Measurement(xy, max(0.15, sigma_ft), d.box, cue, d.keypoints, d.kp_scores,
-                               cov=cov, hist=hist, det_score=d.det_score))
+                               cov=cov, hist=hist, det_score=d.det_score, uv=uv,
+                               z_hip_obs=z_hip_obs, z_shoulder_obs=z_sh_obs))
         cues[cue] += 1
     return out, cues
 
@@ -252,9 +304,14 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
                             {"video": Path(video).name, "start": start, "end": end, "detector": detector.name,
                              **asdict(cfg)}) if log else None
     sink = None
-    tracker = CourtTracker()
+    tracker = CourtTracker(max_age_s=cfg.player_max_age_s)
+    smoother = FixedLagSmoother()
     meters: dict[str, DistanceMeter] = defaultdict(DistanceMeter)
+    slot_shots: Counter = Counter()
+    scorekeeper = DoublesScorekeeper()
+    rally_outcomes: list[dict] = []
     slot_track: dict[str, int] = {}
+    player_buf: deque = deque()
     monitor = None
     cam_status = "steady"
     cam_every = max(1, int(round(cfg.camera_check_s * fps)))
@@ -267,13 +324,16 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
     if cfg.ball_model and str(cfg.ball_model).endswith(".pbm"):
         from .native import NativeMicroBallDetector
 
+        thr = 0.65 if cfg.ball_threshold is None else cfg.ball_threshold
         ball_det = NativeMicroBallDetector(
-            cfg.ball_model, threads=cfg.threads, threshold=cfg.ball_threshold, adaptive=cfg.ball_adaptive
+            cfg.ball_model, threads=cfg.threads, threshold=thr, adaptive=cfg.ball_adaptive
         )
     elif cfg.ball_model and cfg.ball_hybrid:
-        ball_det = HybridBallDetector(BallDetector(), LearnedBallDetector(cfg.ball_model, cfg.device, threshold=cfg.ball_threshold))
+        thr = 0.7 if cfg.ball_threshold is None else cfg.ball_threshold
+        ball_det = HybridBallDetector(BallDetector(), LearnedBallDetector(cfg.ball_model, cfg.device, threshold=thr))
     elif cfg.ball_model:
-        ball_det = LearnedBallDetector(cfg.ball_model, cfg.device, threshold=cfg.ball_threshold)
+        thr = 0.7 if cfg.ball_threshold is None else cfg.ball_threshold
+        ball_det = LearnedBallDetector(cfg.ball_model, cfg.device, threshold=thr)
     else:
         ball_det = BallDetector()
     ball_det.set_roi(detection_roi(calib))
@@ -295,13 +355,48 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
     rallies = RallyTracker()
     contact_stats: Counter = Counter()
 
+    def _on_rally_closed(closed) -> None:
+        if closed is None:
+            return
+        hits_ev = [e for e in closed.events if e.kind == "hit"]
+        srv_slot = hits_ev[0].slot if hits_ev else None
+        last_hit = hits_ev[-1] if hits_ev else None
+        trailing = [
+            (float(e.court_xy[0]), float(e.court_xy[1]))
+            for e in closed.events
+            if e.kind == "bounce" and e.court_xy is not None and (last_hit is None or e.t > last_hit.t)
+        ]
+        last_xy = (
+            (float(last_hit.court_xy[0]), float(last_hit.court_xy[1]))
+            if (last_hit is not None and last_hit.court_xy is not None) else None
+        )
+        outcome = estimate_rally_outcome(last_hit.slot if last_hit else None, last_xy, trailing)
+        snap = scorekeeper.on_rally_end(
+            outcome.winner_team, server_slot=srv_slot, end_reason=outcome.end_reason, source=outcome.source
+        )
+        rally_outcomes.append({
+            "start": round(closed.start, 2),
+            "end": round(closed.end, 2),
+            "hits": closed.hits,
+            "bounces": closed.bounces,
+            "winner_team": outcome.winner_team,
+            "end_reason": outcome.end_reason,
+            "callout": snap.callout,
+        })
+        if log:
+            log.add_rally(
+                sid, closed.start, closed.end, closed.hits, closed.bounces,
+                winner_team=outcome.winner_team, outcome_source=outcome.source if outcome.winner_team else None,
+                end_reason=outcome.end_reason,
+            )
+
     def _record_contacts(contacts, now_t: float | None = None) -> None:
         nonlocal recent_contacts
         for c in contacts:
             contact_stats[f"{c.kind}_{c.source}"] += 1
-            closed = rallies.on_contact(c)
-            if closed and log:
-                log.add_rally(sid, closed.start, closed.end, closed.hits, closed.bounces)
+            if c.kind == "hit" and c.slot:
+                slot_shots[c.slot] += 1
+            _on_rally_closed(rallies.on_contact(c))
             recent_contacts.append(c)
             if log:
                 log.add_event(sid, c.t, "contact" if c.kind == "hit" else "bounce", slot=c.slot,
@@ -330,13 +425,20 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
                     return xyz, True
         return None, False
 
-    def _emit_rendered(item) -> None:
+    def _emit_rendered(item, smoothed_players: dict[str, _SmoothedTrack]) -> None:
         nonlocal ball_path
-        b_frame, item_t, item_calib, item_cam3d, p_view, dists, c_status, b_raw, r_view = item
+        b_frame, item_t, item_calib, item_cam3d, c_status, b_raw, r_view = item
         t0 = time.perf_counter()
         uv, pred_uv, trail, causal_xyz, seg_id, kmh, fresh = b_raw
+        # Look-ahead coasting confirmation: suppress coasted dots that happened AFTER the last
+        # real detection of this flight (i.e. post-hit/post-bounce overshoots), keeping only
+        # true mid-flight occlusion bridges where the ball resumed on the same segment.
+        if uv is None and pred_uv is not None:
+            last_det = ball_tr.seg_last_det_t.get(seg_id, -1e9)
+            if item_t > last_det:
+                pred_uv = None
         xyz, plane_est = _resolve_ball_xyz(item_t, seg_id, uv, causal_xyz, item_cam3d)
-        on_map = xyz is not None and (fresh or pred_uv is not None)
+        on_map = xyz is not None and (uv is not None or pred_uv is not None)
         if on_map:
             if ball_path and np.linalg.norm(xyz[:2] - ball_path[-1][1]) > 5.0:
                 ball_path = []
@@ -349,6 +451,17 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         for c in recent_contacts:
             if c.kind == "hit" and c.slot is not None and 0.0 <= item_t - c.t < 0.30:
                 pulses[c.slot] = max(pulses.get(c.slot, 0.0), 1.0 - (item_t - c.t) / 0.30)
+        p_view = {
+            s: {
+                "xy": tr.xy.copy(),
+                "box": tr.box.copy() if tr.box is not None else None,
+                "trail": [xy for _, xy in player_paths[s]],
+                "coasting": tr.coasting(item_t),
+            }
+            for s, tr in smoothed_players.items()
+        }
+        dists = {s: m.total_ft * court.FT_TO_M for s, m in meters.items()}
+        effort_view = {s: m.effort_summary(shots=slot_shots.get(s, 0)) for s, m in meters.items()}
         ball_view = {
             "uv": uv, "predicted_uv": pred_uv, "trail": trail,
             "xy": xyz[:2] if on_map else None,
@@ -359,18 +472,47 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
             "bounces": bounces_now,
             "hitter_pulses": pulses,
         }
-        view = render_frame(b_frame, item_calib, p_view, dists, c_status, ball_view, r_view)
+        view = render_frame(b_frame, item_calib, p_view, dists, c_status, ball_view, r_view,
+                            score=scorekeeper.state_dict(), effort=effort_view)
         timings["render"] += time.perf_counter() - t0
         t0 = time.perf_counter()
         sink.write(view)
         timings["encode"] += time.perf_counter() - t0
 
-    def _flush_stats(up_to_t: float) -> None:
+    def _flush_outputs(up_to_t: float) -> None:
         while stat_buf and stat_buf[0][0] <= up_to_t:
             st_t, st_seg, st_uv, st_xyz, st_cam = stat_buf.popleft()
             xyz, _ = _resolve_ball_xyz(st_t, st_seg, st_uv, st_xyz, st_cam)
             if xyz is not None:
                 ball_stats["frames_3d"] += 1
+        while player_buf and player_buf[0][2] <= up_to_t:
+            f_idx, i_local, pt, p_calib, p_snap = player_buf.popleft()
+            t_sm = time.perf_counter()
+            smoothed: dict[str, _SmoothedTrack] = {}
+            for slot, (tid, raw_xy, last_upd, box) in p_snap.items():
+                s_xy = smoother.smooth_at(slot, tid, pt, raw_xy)
+                tr_s = _SmoothedTrack(tid, slot, s_xy, last_upd, box)
+                smoothed[slot] = tr_s
+                if slot_track.get(slot) != tid:
+                    meters[slot].restart()  # a different track now holds this slot: no distance across the gap
+                    player_paths[slot] = []
+                    slot_track[slot] = tid
+                if last_upd == pt:  # measured this frame; predictions alone never add distance
+                    in_rally = (
+                        (rallies.current is not None and rallies.current.start <= pt <= rallies.current.end + 1.0)
+                        or any(r.start <= pt <= r.end for r in rallies.rallies[-2:])
+                    )
+                    meters[slot].add(s_xy, pt, in_rally=in_rally)
+                if sink:
+                    player_paths[slot] = [q for q in player_paths[slot] if pt - q[0] < 2.0] + [(pt, s_xy.copy())]
+            if log and i_local % log_every == 0:
+                for slot, tr_s in smoothed.items():
+                    log.add_position(sid, pt, slot, float(tr_s.xy[0]), float(tr_s.xy[1]))
+            if frame_hook is not None:
+                frame_hook(f_idx, pt, smoothed, p_calib)
+            timings["track"] += time.perf_counter() - t_sm
+            if sink and render_buf and abs(render_buf[0][1] - pt) <= 1e-4:
+                _emit_rendered(render_buf.popleft(), smoothed)
 
     frames = range(n_frames)
     if progress:
@@ -437,20 +579,20 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
             cues.update(c)
             timings["track"] += time.perf_counter() - t0
         t0 = time.perf_counter()
-        tracker.step(t, measurements)
+        tracker.step(t, measurements, camera3d=camera3d)
         players = tracker.players()
         for slot, tr in players.items():
-            if slot_track.get(slot) != tr.id:
-                meters[slot].restart()  # a different track now holds this slot: no distance across the gap
-                player_paths[slot] = []
-                slot_track[slot] = tr.id
-            if tr.last_update == t:  # measured this frame; predictions alone never add distance
-                meters[slot].add(tr.xy, t)
-        if log and i % log_every == 0:
-            for slot, tr in players.items():
-                log.add_position(sid, t, slot, float(tr.xy[0]), float(tr.xy[1]))
-        if frame_hook is not None:
-            frame_hook(first_frame + i, t, players, active_calib if cam_status != "lost" else None)
+            smoother.push(slot, tr)
+        player_buf.append((
+            first_frame + i,
+            i,
+            t,
+            active_calib if cam_status != "lost" else None,
+            {
+                s: (tr.id, tr.xy.copy(), tr.last_update, tr.box.copy() if tr.box is not None else None)
+                for s, tr in players.items()
+            },
+        ))
         timings["track"] += time.perf_counter() - t0
 
         t0 = time.perf_counter()
@@ -517,34 +659,19 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
                          in_flight=bs.xyz is not None, ball_xy=bs.xyz[:2] if bs.xyz is not None else None)
         fusion.add_vision(bs.events)
         _record_contacts(fusion.resolve(t), t)
-        closed = rallies.step(t)
-        if closed and log:
-            log.add_rally(sid, closed.start, closed.end, closed.hits, closed.bounces)
+        _on_rally_closed(rallies.step(t))
         timings["fusion"] += time.perf_counter() - t0
-
-        _flush_stats(t - cfg.lookahead_s)
 
         if sink:
             if frame is None:
                 frame = yuv_frame.to_bgr()
             fresh = t - ball_seen < 0.1
-            for slot, tr in players.items():
-                player_paths[slot] = [q for q in player_paths[slot] if t - q[0] < 2.0] + [(t, tr.xy.copy())]
             if rallies.current is not None:
                 rally_view = {"hits": rallies.current.hits, "live": True}
             elif rallies.rallies:
                 rally_view = {"hits": rallies.rallies[-1].hits, "live": False}
             else:
                 rally_view = None
-            player_view = {
-                s: {
-                    "xy": tr.xy.copy(),
-                    "box": tr.box.copy() if tr.box is not None else None,
-                    "trail": [xy for _, xy in player_paths[s]],
-                    "coasting": tr.coasting(t),
-                }
-                for s, tr in players.items()
-            }
             ball_raw = (
                 bs.uv.copy() if bs.uv is not None else None,
                 bs.predicted_uv.copy() if bs.predicted_uv is not None else None,
@@ -555,24 +682,17 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
                 fresh,
             )
             render_buf.append((
-                frame.copy(), t, active_calib, camera3d, player_view,
-                {s: m.total_ft * court.FT_TO_M for s, m in meters.items()},
-                cam_status, ball_raw, rally_view,
+                frame.copy(), t, active_calib, camera3d, cam_status, ball_raw, rally_view,
             ))
-            while render_buf and render_buf[0][1] <= t - cfg.lookahead_s:
-                _emit_rendered(render_buf.popleft())
+        _flush_outputs(t - cfg.lookahead_s)
         done += 1
 
     if done:
         t0 = time.perf_counter()
         _record_contacts(fusion.flush())
-        closed = rallies.flush()
-        if closed and log:
-            log.add_rally(sid, closed.start, closed.end, closed.hits, closed.bounces)
+        _on_rally_closed(rallies.flush())
         timings["fusion"] += time.perf_counter() - t0
-        _flush_stats(float("inf"))
-        while render_buf:
-            _emit_rendered(render_buf.popleft())
+        _flush_outputs(float("inf"))
 
     wall = time.perf_counter() - wall0
     if cap is not None:
@@ -596,6 +716,11 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         "ball_detector": Path(cfg.ball_model).name if cfg.ball_model else "classical",
         "distance_m_est": {s: round(m.total_ft * court.FT_TO_M, 1) for s, m in sorted(meters.items())},
         "distance_rejected_jumps": {s: m.rejected_jumps for s, m in sorted(meters.items())},
+        "player_effort": {
+            s: {**m.effort_summary(shots=slot_shots.get(s, 0)), "shots": slot_shots.get(s, 0)}
+            for s, m in sorted(meters.items())
+        },
+        "score_est": scorekeeper.state_dict(),
         "ground_point_cues": dict(cues),
         "ball": {**dict(ball_stats),
                  "detected_share": round(ball_stats["frames_detected"] / max(done, 1), 3),
@@ -604,8 +729,7 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
                  "camera_focal_px": round(camera3d.focal_px, 1) if camera3d else None,
                  "camera_position_ft": [round(v, 1) for v in camera3d.center] if camera3d else None},
         "contacts": {**dict(contact_stats), "audio_onsets": len(onsets)},
-        "rallies": [{"start": round(r.start, 2), "end": round(r.end, 2), "hits": r.hits, "bounces": r.bounces}
-                    for r in rallies.rallies],
+        "rallies": rally_outcomes,
         "camera_events": camera_events,
         "ms_per_frame": per_frame_ms,
         "analysis_fps": round(1000 / analysis_ms, 1) if analysis_ms else None,

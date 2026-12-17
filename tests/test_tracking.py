@@ -222,3 +222,120 @@ def test_appearance_histogram_keeps_slot_on_reacquisition():
                     Measurement(np.array([9.0, 14.0]), 0.3, hist=h_blue)] if i % 2 == 0 else None)
     players = tr.players()
     assert players["P1"].xy[0] > players["P2"].xy[0]  # P1 followed red hist to x=11, P2 followed blue to x=9
+
+
+def test_personal_hip_height_calibration_removes_net_occlusion_jump():
+    from pbos.calibration import Calibration
+    from pbos.camera3d import Camera3D
+    from pbos import court
+
+    # Low camera behind near baseline (similar to dsrgtsdg): a 0.8 ft height error at far court
+    # projects to ~4 ft of Y error unless personal z_hip is calibrated!
+    C = np.array([court.CENTER_X, -10.0, 6.0])
+    target = np.array([court.CENTER_X, 24.0, 0.0])
+    z = (target - C) / np.linalg.norm(target - C)
+    x = np.cross(z, [0, 0, 1.0])
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    R = np.stack([x, y, z])
+    K = np.array([[750.0, 0, 640.0], [0, 750.0, 360.0], [0, 0, 1.0]])
+    cam = Camera3D(K, R, -R @ C, image_size=(1280, 720))
+
+    true_xy = np.array([10.0, 32.0])
+    true_z_hip = 2.2  # crouched ready stance (default hip_height_ft is 3.0)
+    hip_uv = cam.project([[true_xy[0], true_xy[1], true_z_hip]])[0]
+    default_hip_xy = cam.image_to_plane([hip_uv], 3.0)[0]
+    assert abs(default_hip_xy[1] - true_xy[1]) > 3.0  # naive z=3.0 jumps >3 ft!
+
+    tr = CourtTracker()
+    for i in range(16):
+        t = i / FPS
+        z_obs = cam.height_over_point(hip_uv, true_xy)
+        assert z_obs is not None and abs(z_obs - true_z_hip) < 1e-4
+        tr.step(t, [Measurement(true_xy.copy(), 0.3, cue="ankles", uv=hip_uv, z_hip_obs=z_obs)], camera3d=cam)
+    # Now ankles disappear behind the net: measurement falls back to hips (naive default_hip_xy).
+    for i in range(16, 26):
+        t = i / FPS
+        tr.step(t, [Measurement(default_hip_xy.copy(), 0.6, cue="hips", uv=hip_uv)], camera3d=cam)
+    p = tr.players()["P3"]
+    assert np.linalg.norm(p.xy - true_xy) < 0.25  # zero net-occlusion jump!
+
+
+def test_fixed_lag_rts_smoother_reduces_jitter_and_bridges_occlusion():
+    from pbos.tracking import FixedLagSmoother
+
+    rng = np.random.default_rng(42)
+    tr = CourtTracker()
+    smoother = FixedLagSmoother()
+    buf = []
+    causal_err, smooth_err = [], []
+    causal_seq, smooth_seq = [], []
+
+    def true_pos(t):
+        return np.array([10.0 + 4.0 * np.sin(2.5 * t), 14.0 + 1.5 * np.cos(2.0 * t)])
+
+    for i in range(150):
+        t = i / FPS
+        p_true = true_pos(t)
+        occluded = 60 <= i < 69  # 0.3 s occlusion mid-stride
+        if i % 3 == 0 and not occluded:
+            meas = [Measurement(p_true + rng.normal(0, 0.35, 2), 0.35)]
+        elif i % 3 == 0:
+            meas = []
+        else:
+            meas = None
+        tr.step(t, meas)
+        ps = tr.players()
+        if "P1" in ps:
+            p1 = ps["P1"]
+            smoother.push("P1", p1)
+            buf.append((t, p1.id, p1.xy.copy(), p_true))
+        while buf and buf[0][0] <= t - 0.45:
+            bt, tid, c_xy, gt = buf.pop(0)
+            s_xy = smoother.smooth_at("P1", tid, bt, c_xy)
+            causal_err.append(float(np.linalg.norm(c_xy - gt)))
+            smooth_err.append(float(np.linalg.norm(s_xy - gt)))
+            causal_seq.append(c_xy)
+            smooth_seq.append(s_xy)
+
+    c_arr, s_arr = np.array(causal_seq), np.array(smooth_seq)
+    c_jit = float(np.mean(np.linalg.norm(c_arr[2:] - 2 * c_arr[1:-1] + c_arr[:-2], axis=1)))
+    s_jit = float(np.mean(np.linalg.norm(s_arr[2:] - 2 * s_arr[1:-1] + s_arr[:-2], axis=1)))
+    assert np.mean(smooth_err) < np.mean(causal_err) * 0.75
+    assert s_jit < c_jit * 0.55
+
+
+def test_far_players_confirming_first_still_get_canonical_p3_p4_slots():
+    tr = CourtTracker()
+    # Only far players appear first (y > 22); near players appear 0.5 s later.
+    for i in range(12):
+        t = i / FPS
+        tr.step(t, [m(5.0, 35.0), m(15.0, 35.0)] if i % 2 == 0 else None)
+    assert sorted(tr.players()) == ["P3", "P4"]
+    assert tr.players()["P3"].xy[0] < tr.players()["P4"].xy[0]
+    for i in range(12, 24):
+        t = i / FPS
+        tr.step(t, [m(5.0, 35.0), m(15.0, 35.0), m(4.0, 12.0), m(16.0, 12.0)] if i % 2 == 0 else None)
+    ps = tr.players()
+    assert sorted(ps) == ["P1", "P2", "P3", "P4"]
+    assert ps["P1"].xy[1] < 22.0 and ps["P2"].xy[1] < 22.0
+    assert ps["P3"].xy[1] > 22.0 and ps["P4"].xy[1] > 22.0
+
+
+def test_distance_meter_effort_tracks_sprints_rally_distance_and_coverage():
+    meter = DistanceMeter()
+    # Stand still for 1 s, then sprint 14 ft across the court in 1.0 s (~4.27 m/s > 3.0 m/s sprint thr).
+    for k in range(30):
+        meter.add(np.array([4.0, 14.0]), t=k / 30.0, in_rally=False)
+    for k in range(30, 61):
+        dt = (k - 30) / 30.0
+        meter.add(np.array([4.0 + 14.0 * dt, 14.0]), t=k / 30.0, in_rally=True)
+    ef = meter.effort_summary(shots=2)
+    assert ef["distance_m"] > 3.5
+    assert ef["rally_distance_m"] > 3.0
+    assert ef["peak_speed_kmh"] > 12.0
+    assert ef["sprints"] >= 1
+    assert ef["coverage_m2"] >= 2.0
+    assert 0 < ef["effort_index"] <= 100
+
+

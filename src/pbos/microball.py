@@ -312,7 +312,7 @@ def extract_ball_templates(
     """Harvest clean real `(bgr_patch, soft_alpha)` pickleball templates across court scales."""
     fdir = Path(frame_dir)
     rng = random.Random(42)
-    pool = [lb for lb in labels if lb.visible and lb.source == "auto"]
+    pool = [lb for lb in labels if lb.visible and lb.source in ("auto", "auto3d", "auto2d")]
     rng.shuffle(pool)
     templates: list[tuple[np.ndarray, np.ndarray]] = []
     sz = 2 * radius + 1
@@ -362,19 +362,40 @@ def _paste_blurred_ball(
     vx: float,
     vy: float,
     shutter: float = 0.65,
-    steps: int = 5,
+    steps: int = 9,
     gain: float = 1.0,
     desat: float = 0.0,
+    tint: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    net_mesh: bool = False,
+    partial_side: int = -1,
+    partial_frac: float = 0.35,
 ) -> None:
-    """Composite a velocity-blurred real ball patch onto `frame` (in-place) at sub-pixel (u, v)."""
+    """Composite a velocity-blurred (and optionally partially/net-occluded) real ball patch."""
     h, w = frame.shape[:2]
-    pr = patch.shape[0] // 2
+    ph, pw = patch.shape[:2]
+    pr = ph // 2
     p = patch.astype(np.float32) * gain
+    p[:, :, 0] *= tint[0]
+    p[:, :, 1] *= tint[1]
+    p[:, :, 2] *= tint[2]
     if desat > 0.0:
         gray = p.mean(axis=2, keepdims=True)
         p = p * (1.0 - desat) + gray * desat
     p = np.clip(p, 0.0, 255.0)
-    a_step = alpha / float(steps)
+    a_use = alpha.copy()
+    if partial_side == 0:  # hide left edge
+        a_use[:, : max(1, int(pw * partial_frac))] = 0.0
+    elif partial_side == 1:  # hide right edge
+        a_use[:, max(0, pw - max(1, int(pw * partial_frac))) :] = 0.0
+    elif partial_side == 2:  # hide top edge
+        a_use[: max(1, int(ph * partial_frac)), :] = 0.0
+    elif partial_side == 3:  # hide bottom edge (e.g. net tape!)
+        a_use[max(0, ph - max(1, int(ph * partial_frac))) :, :] = 0.0
+    if net_mesh:
+        # Subtle dark semi-transparent net mesh stripes over the ball patch
+        a_use[0::3, :] *= 0.45
+        a_use[:, 0::3] *= 0.55
+    a_step = a_use / float(steps)
 
     # Integrate over shutter exposure interval centered at (u, v)
     ts = np.linspace(-0.5 * shutter, 0.5 * shutter, steps) if steps > 1 else [0.0]
@@ -382,7 +403,7 @@ def _paste_blurred_ball(
         cu = int(round(u + vx * tau))
         cv = int(round(v + vy * tau))
         x0, y0 = cu - pr, cv - pr
-        x1, y1 = x0 + patch.shape[1], y0 + patch.shape[0]
+        x1, y1 = x0 + pw, y0 + ph
         if x1 <= 0 or y1 <= 0 or x0 >= w or y0 >= h:
             continue
         sx0, sy0 = max(0, -x0), max(0, -y0)
@@ -400,16 +421,17 @@ def _paste_blurred_ball(
 # Dataset + Loss + Training Loop
 # ============================================================================
 
-def _target_heatmap_and_offset(hh: int, hw: int, u_full: float, v_full: float, sigma_half: float = 1.5):
-    """Build half-res target heatmap (hh, hw), exact positive index, and sub-pixel offset in [0, 2)."""
+def _target_heatmap_and_offset(hh: int, hw: int, u_full: float, v_full: float, sigma_half: float = 1.25):
+    """Build cell-centered half-res target heatmap (hh, hw), exact positive index, and offset in [0, 2)."""
     hx = int(math.floor(u_full * 0.5))
     hy = int(math.floor(v_full * 0.5))
     if not (0 <= hx < hw and 0 <= hy < hh):
         return np.zeros((hh, hw), np.float32), -1, -1, 0.0, 0.0
-    ux = u_full * 0.5 - 0.5  # cell-center coordinate
+    # Half-res cell hx spans full-res [2*hx, 2*hx + 2), whose midpoint is 2*hx + 1.0 -> ux = hx.
+    ux = u_full * 0.5 - 0.5
     vy = v_full * 0.5 - 0.5
     ys, xs = np.mgrid[0:hh, 0:hw].astype(np.float32)
-    g = np.exp(-((xs - (u_full * 0.5)) ** 2 + (ys - (v_full * 0.5)) ** 2) / (2.0 * sigma_half ** 2))
+    g = np.exp(-((xs - ux) ** 2 + (ys - vy) ** 2) / (2.0 * sigma_half ** 2))
     g[hy, hx] = 1.0
     dx = float(np.clip(u_full - 2.0 * hx, 0.0, 1.999))
     dy = float(np.clip(v_full - 2.0 * hy, 0.0, 1.999))
@@ -423,7 +445,7 @@ def micro_ball_loss(
     pos_off: torch.Tensor,
     pos_valid: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """CenterNet focal loss on ch 0 + sub-pixel Smooth-L1 offset loss on ch 1:3."""
+    """CenterNet focal loss on ch 0 + 3x3 neighborhood sub-pixel Smooth-L1 offset loss on ch 1:3."""
     logits = pred[:, 0].float()
     p = torch.sigmoid(logits).clamp(1e-4, 1.0 - 1e-4)
     pos = target_hm.ge(0.999).float()
@@ -431,123 +453,177 @@ def micro_ball_loss(
     neg_loss = torch.log(1.0 - p) * (p ** 2) * (1.0 - target_hm) ** 4 * (1.0 - pos)
     hm_loss = -(pos_loss.sum() + neg_loss.sum()) / pos.sum().clamp(min=1.0)
 
-    # Sub-pixel offset loss at valid positive peaks
+    # Sub-pixel offset loss at valid positive peaks AND their 3x3 neighbors so cell-boundary flips
+    # still decode exact sub-pixel coordinates (< 0.1 px instead of defaulting to +1.0 px).
     off_pred = 2.0 * torch.sigmoid(pred[:, 1:3].float())  # (B, 2, H, W) in (0, 2)
+    _, _, hh, hw = off_pred.shape
     b_idx = torch.nonzero(pos_valid, as_tuple=False).squeeze(1)
     if b_idx.numel() > 0:
-        hy = pos_idx[b_idx, 1]
-        hx = pos_idx[b_idx, 0]
-        pred_xy = off_pred[b_idx, :, hy, hx]  # (M, 2)
-        tgt_xy = pos_off[b_idx]  # (M, 2)
-        off_loss = F.smooth_l1_loss(pred_xy, tgt_xy, beta=0.25)
+        hx0 = pos_idx[b_idx, 0]
+        hy0 = pos_idx[b_idx, 1]
+        tgt0 = pos_off[b_idx]  # (M, 2)
+        tot_off = torch.zeros((), device=pred.device)
+        tot_w = 0.0
+        for oy in (-1, 0, 1):
+            for ox in (-1, 0, 1):
+                w_nb = 1.0 if (ox == 0 and oy == 0) else (0.35 if abs(ox) + abs(oy) == 1 else 0.15)
+                nx = hx0 + ox
+                ny = hy0 + oy
+                ok = (nx >= 0) & (nx < hw) & (ny >= 0) & (ny < hh)
+                if not bool(ok.any()):
+                    continue
+                bi = b_idx[ok]
+                pred_xy = off_pred[bi, :, ny[ok], nx[ok]]
+                shift = torch.tensor([2.0 * ox, 2.0 * oy], device=pred.device, dtype=tgt0.dtype)
+                tgt_nb = (tgt0[ok] - shift).clamp(0.0, 2.0)
+                tot_off = tot_off + w_nb * F.smooth_l1_loss(pred_xy, tgt_nb, beta=0.15)
+                tot_w += w_nb
+        off_loss = tot_off / max(tot_w, 1e-6)
     else:
         off_loss = torch.zeros((), device=pred.device)
-    return hm_loss + 0.5 * off_loss, hm_loss, off_loss
+    return hm_loss + 1.5 * off_loss, hm_loss, off_loss
 
 
 class MicroTripletDataset(Dataset):
     def __init__(
         self,
-        labels: list[BallLabel],
-        frame_dir: str | Path,
-        bgs: list[tuple[int, int, np.ndarray]],
+        labels: list[BallLabel] | None = None,
+        frame_dir: str | Path | None = None,
+        bgs: list[tuple[int, int, np.ndarray]] | None = None,
         templates: list[tuple[np.ndarray, np.ndarray]] | None = None,
         crop: int = 256,
         train: bool = True,
-        synth_prob: float = 0.60,
-        neg_prob: float = 0.28,
+        synth_prob: float = 0.65,
+        neg_prob: float = 0.30,
         bg_drop_prob: float = 0.25,
         image_size: tuple[int, int] = (1280, 720),
+        sources: list[dict] | None = None,
     ):
-        self.labels = list(labels) if train else [lb for lb in labels if lb.visible]
-        self.dir = Path(frame_dir)
-        self.bgs = bgs
+        # Support either single-video legacy args OR multi-court `sources=[{"labels", "frame_dir", "bgs", "image_size"}]`
+        if sources is None:
+            sources = [{
+                "labels": list(labels or []),
+                "frame_dir": Path(frame_dir),
+                "bgs": bgs or [],
+                "image_size": image_size,
+            }]
+        self.samples: list[tuple[BallLabel, Path, list[tuple[int, int, np.ndarray]], int, int]] = []
+        for src in sources:
+            fdir = Path(src["frame_dir"])
+            sbgs = src.get("bgs") or []
+            sw, sh = src.get("image_size", image_size)
+            for lb in src["labels"]:
+                if train or lb.visible:
+                    self.samples.append((lb, fdir, sbgs, sw, sh))
         self.templates = templates or []
         self.crop = (crop // 16) * 16
         self.train = train
         self.synth_prob = synth_prob if train and self.templates else 0.0
         self.neg_prob = neg_prob if train else 0.0
         self.bg_drop_prob = bg_drop_prob if train else 0.0
-        self.w, self.h = image_size
 
     def __len__(self) -> int:
-        return len(self.labels)
+        return len(self.samples)
 
-    def _bg_for(self, frame: int) -> np.ndarray | None:
-        for f0, f1, bg in self.bgs:
+    @staticmethod
+    def _bg_for(bgs: list[tuple[int, int, np.ndarray]], frame: int) -> np.ndarray | None:
+        for f0, f1, bg in bgs:
             if f0 <= frame < f1:
                 return bg
-        return self.bgs[0][2] if self.bgs else None
+        return bgs[0][2] if bgs else None
 
     def __getitem__(self, i: int):
-        lb = self.labels[i]
+        lb, fdir, bgs, w_img, h_img = self.samples[i]
         c = self.crop
         rng = random if self.train else random.Random(i)
 
         # Optionally sample a random crop away from the real ball: either keep as a pure
-        # distractor negative (40%) or inject a synthetic blurred/fast/occluded ball (60%).
+        # distractor negative (35%) or inject a synthetic blurred/fast/occluded ball (65%).
         # Never overwrite real human "not visible" frames with synthetic balls.
         make_neg = self.train and lb.visible and (rng.random() < self.neg_prob)
         make_synth = make_neg and (rng.random() < self.synth_prob)
 
         if make_neg:
-            # Crop at least 40 px away from the real ball
             for _ in range(8):
-                x0 = (rng.randint(0, self.w - c) // 2) * 2
-                y0 = (rng.randint(120, self.h - c) // 2) * 2
+                x0 = (rng.randint(0, w_img - c) // 2) * 2
+                y0 = (rng.randint(min(80, h_img - c), h_img - c) // 2) * 2
                 if not (x0 - 20 <= lb.u <= x0 + c + 20 and y0 - 20 <= lb.v <= y0 + c + 20):
                     break
             vis = False
             u, v = -1.0, -1.0
         else:
-            cu = lb.u if lb.u >= 0 else rng.uniform(c / 2, self.w - c / 2)
-            cv = lb.v if lb.v >= 0 else rng.uniform(max(140.0, c / 2), self.h - c / 2)
-            x0 = int(np.clip(cu - rng.uniform(20, c - 20), 0, self.w - c)) // 2 * 2
-            y0 = int(np.clip(cv - rng.uniform(20, c - 20), 0, self.h - c)) // 2 * 2
+            cu = lb.u if lb.u >= 0 else rng.uniform(c / 2, w_img - c / 2)
+            cv = lb.v if lb.v >= 0 else rng.uniform(max(100.0, c / 2), h_img - c / 2)
+            x0 = int(np.clip(cu - rng.uniform(20, c - 20), 0, w_img - c)) // 2 * 2
+            y0 = int(np.clip(cv - rng.uniform(20, c - 20), 0, h_img - c)) // 2 * 2
             vis = lb.visible
             u, v = lb.u - x0, lb.v - y0
 
-        frames = [cv2.imread(str(self.dir / f"{lb.frame - k:06d}.jpg"))[y0:y0 + c, x0:x0 + c].copy() for k in (2, 1, 0)]
+        frames = [cv2.imread(str(fdir / f"{lb.frame - k:06d}.jpg"))[y0:y0 + c, x0:x0 + c].copy() for k in (2, 1, 0)]
 
-        # Synthetic blurred/fast/occluded ball injection on clean negative crops!
+        # Synthetic blurred/fast/occluded/re-emerging ball injection on clean negative crops!
         if make_synth:
             patch, alpha = rng.choice(self.templates)
-            # Optional scale jitter (tiny far-court to large near-court)
-            sc = rng.uniform(0.65, 1.30)
+            sc = rng.uniform(0.55, 1.35)
             if abs(sc - 1.0) > 0.08:
                 ns = max(5, int(round(patch.shape[0] * sc)) | 1)
                 patch = cv2.resize(patch, (ns, ns), interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
                 alpha = cv2.resize(alpha, (ns, ns), interpolation=cv2.INTER_AREA if sc < 1 else cv2.INTER_LINEAR)
             su = rng.uniform(24.0, c - 24.0)
             sv = rng.uniform(24.0, c - 24.0)
-            # Realistic speed (slow apex OR fast drive up to 44 px/frame)
-            speed = rng.uniform(1.0, 10.0) if rng.random() < 0.3 else rng.uniform(10.0, 44.0)
+            speed = rng.uniform(1.0, 10.0) if rng.random() < 0.28 else rng.uniform(10.0, 54.0)
             ang = rng.uniform(0.0, 2.0 * math.pi)
             vx, vy = speed * math.cos(ang), speed * math.sin(ang)
-            ay = rng.uniform(0.15, 1.1)  # gravity downward (+y)
-            shutter = rng.uniform(0.35, 0.90)
-            gain = rng.uniform(0.75, 1.25)
-            desat = rng.uniform(0.0, 0.45)  # handles washed-out/white/pale balls!
-            for idx_k, dt in enumerate((-2.0, -1.0, 0.0)):
-                pu = su + vx * dt
-                pv = sv + vy * dt + 0.5 * ay * dt * dt
-                _paste_blurred_ball(frames[idx_k], patch, alpha, pu, pv, vx, vy + ay * dt,
-                                    shutter=shutter, steps=5, gain=gain, desat=desat)
+            ay = rng.uniform(0.15, 1.2)
+            shutter = rng.uniform(0.30, 0.92)
+            gain = rng.uniform(0.72, 1.28)
+            desat = rng.uniform(0.0, 0.48)
+            tint = (rng.uniform(0.88, 1.12), rng.uniform(0.90, 1.12), rng.uniform(0.88, 1.12))
+
+            # Occasionally simulate 1-frame occlusion in t-1 or t-2 (ball emerging behind player/net!)
+            occ_roll = rng.random()
+            skip_t1 = occ_roll < 0.15
+            skip_t2 = 0.15 <= occ_roll < 0.25
+            # Occasionally simulate a sharp bounce/paddle hit at t-1
+            kink = rng.random() < 0.20
+            if kink:
+                sp_p = rng.uniform(6.0, 40.0)
+                ang_p = rng.uniform(0.0, 2.0 * math.pi)
+                vx_p, vy_p = sp_p * math.cos(ang_p), sp_p * math.sin(ang_p)
+            else:
+                vx_p, vy_p = vx, vy
+
+            net_mesh = rng.random() < 0.25
+            partial_side = rng.randint(0, 3) if rng.random() < 0.20 else -1
+            partial_frac = rng.uniform(0.25, 0.45)
+
+            # t = 0 (current), t = -1, t = -2 positions
+            p1_u, p1_v = su - vx, sv - vy + 0.5 * ay
+            p2_u, p2_v = p1_u - vx_p, p1_v - vy_p + 0.5 * ay
+            if not skip_t2:
+                _paste_blurred_ball(frames[0], patch, alpha, p2_u, p2_v, vx_p, vy_p,
+                                    shutter=shutter, steps=9, gain=gain, desat=desat, tint=tint)
+            if not skip_t1:
+                _paste_blurred_ball(frames[1], patch, alpha, p1_u, p1_v, vx, vy - ay,
+                                    shutter=shutter, steps=9, gain=gain, desat=desat, tint=tint)
+            _paste_blurred_ball(frames[2], patch, alpha, su, sv, vx, vy,
+                                shutter=shutter, steps=9, gain=gain, desat=desat, tint=tint,
+                                net_mesh=net_mesh, partial_side=partial_side, partial_frac=partial_frac)
             vis = True
             u, v = su, sv
 
-        bg_full = self._bg_for(lb.frame)
+        bg_full = self._bg_for(bgs, lb.frame)
         bg_crop = bg_full[y0:y0 + c, x0:x0 + c].copy() if bg_full is not None else None
 
-        # Photometric jitter (consistent across the 3 frames + bg)
+        # Photometric + channel tint jitter (consistent across the 3 frames + bg)
         if self.train:
-            gain_f = rng.uniform(0.82, 1.18)
-            bias_f = rng.uniform(-14.0, 14.0)
-            frames = [np.clip(f.astype(np.float32) * gain_f + bias_f, 0, 255).astype(np.uint8) for f in frames]
+            gain_f = rng.uniform(0.80, 1.20)
+            bias_f = rng.uniform(-16.0, 16.0)
+            ch_tint = np.array([rng.uniform(0.93, 1.07), rng.uniform(0.94, 1.06), rng.uniform(0.93, 1.07)], dtype=np.float32)
+            frames = [np.clip(f.astype(np.float32) * (gain_f * ch_tint) + bias_f, 0, 255).astype(np.uint8) for f in frames]
             if bg_crop is not None:
-                # Slight extra drift on BG to simulate live EMA lag
                 bg_crop = np.clip(
-                    bg_crop.astype(np.float32) * gain_f + bias_f + rng.uniform(-5.0, 5.0), 0, 255
+                    bg_crop.astype(np.float32) * gain_f + bias_f + rng.uniform(-6.0, 6.0), 0, 255
                 ).astype(np.uint8)
             if rng.random() < 0.5:
                 frames = [np.ascontiguousarray(f[:, ::-1]) for f in frames]
@@ -561,12 +637,20 @@ class MicroTripletDataset(Dataset):
         y2_u8, u2_u8, v2_u8 = bgr_to_bt601_yuv420(frames[2])
 
         use_bg = bg_crop is not None and (not self.train or rng.random() >= self.bg_drop_prob)
-        y_ref = bg_crop if use_bg else y0_u8
+        if use_bg:
+            if self.train and rng.random() < 0.30:
+                # Simulate live causal EMA background ghosting from recent motion
+                ema_mix = rng.uniform(0.05, 0.25)
+                y_ref = np.clip((1.0 - ema_mix) * bg_crop.astype(np.float32) + ema_mix * y0_u8.astype(np.float32), 0, 255).astype(np.uint8)
+            else:
+                y_ref = bg_crop
+        else:
+            y_ref = y0_u8
 
         x = triplet_to_9ch_nchw(y0_u8, y1_u8, y2_u8, u2_u8, v2_u8, y_ref)
         hh, hw = c // 2, c // 2
         if vis:
-            hm, hx, hy, dx, dy = _target_heatmap_and_offset(hh, hw, u, v, sigma_half=1.5)
+            hm, hx, hy, dx, dy = _target_heatmap_and_offset(hh, hw, u, v, sigma_half=1.25)
             valid = hx >= 0
         else:
             hm = np.zeros((hh, hw), np.float32)
@@ -603,6 +687,123 @@ def _val_hit_rate(pred: torch.Tensor, pos_idx: torch.Tensor, pos_off: torch.Tens
             hits += 1
             errs.append(d)
     return hits, total, errs
+
+
+def train_microball_multicourt(
+    train_sources: list[dict],
+    val_sources: list[dict],
+    out_dir: str | Path,
+    channels: tuple[int, int, int, int] = (16, 32, 48, 64),
+    epochs: int = 24,
+    batch: int = 48,
+    lr: float = 3e-3,
+    workers: int = 4,
+    crop: int = 256,
+    max_templates_per_source: int = 120,
+    log=print,
+) -> dict:
+    """Train MicroBallNet across multiple courts/venues with shared real-ball template bank."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    torch.manual_seed(0)
+    random.seed(0)
+    np.random.seed(0)
+
+    templates: list[tuple[np.ndarray, np.ndarray]] = []
+    for src in train_sources:
+        ts = extract_ball_templates(src["labels"], src["frame_dir"], src.get("bgs") or [], max_templates=max_templates_per_source)
+        templates.extend(ts)
+        log(f"  source {Path(src['frame_dir']).name}: {len(src['labels'])} labels, {len(ts)} templates")
+    log(f"Total templates harvested across {len(train_sources)} venues: {len(templates)}")
+
+    model = MicroBallNet(in_ch=9, channels=channels).to(dev)
+    n_params = sum(p.numel() for p in model.parameters())
+    log(f"MicroBallNet channels={channels} params={n_params:,}")
+
+    tds = MicroTripletDataset(sources=train_sources, templates=templates, crop=crop, train=True)
+    vds = MicroTripletDataset(sources=val_sources, templates=None, crop=crop, train=False)
+    tl = DataLoader(tds, batch_size=batch, shuffle=True, num_workers=workers,
+                    persistent_workers=workers > 0, pin_memory=dev.type == "cuda", drop_last=True)
+    vl = DataLoader(vds, batch_size=batch, shuffle=False, num_workers=workers,
+                    persistent_workers=workers > 0)
+
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=epochs * len(tl))
+    scaler = torch.amp.GradScaler(enabled=dev.type == "cuda")
+
+    best, history = -1.0, []
+    for ep in range(epochs):
+        model.train()
+        t0, tot_l, tot_hm, tot_off = time.time(), 0.0, 0.0, 0.0
+        for x, hm, pidx, poff, pval in tl:
+            x = x.to(dev, non_blocking=True)
+            hm = hm.to(dev, non_blocking=True)
+            pidx = pidx.to(dev, non_blocking=True)
+            poff = poff.to(dev, non_blocking=True)
+            pval = pval.to(dev, non_blocking=True)
+            with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
+                pred = model(x)
+            loss, hl, ol = micro_ball_loss(pred, hm, pidx, poff, pval)
+            opt.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
+            sched.step()
+            tot_l += float(loss)
+            tot_hm += float(hl)
+            tot_off += float(ol)
+
+        model.eval()
+        hits = total = 0
+        errs: list[float] = []
+        with torch.no_grad():
+            for x, hm, pidx, poff, pval in vl:
+                with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
+                    pred = model(x.to(dev))
+                h_k, n_k, e_k = _val_hit_rate(pred, pidx, poff, pval)
+                hits += h_k
+                total += n_k
+                errs.extend(e_k)
+        acc = hits / max(total, 1)
+        med = round(float(np.median(errs)), 2) if errs else None
+        # Prefer high hit rate AND tight sub-pixel accuracy on tie-breaks
+        score = acc - 0.015 * (med if med is not None else 5.0)
+        row = {
+            "epoch": ep + 1,
+            "loss": round(tot_l / len(tl), 4),
+            "hm_loss": round(tot_hm / len(tl), 4),
+            "off_loss": round(tot_off / len(tl), 4),
+            "val_hit_rate": round(acc, 4),
+            "val_med_px": med,
+            "sec": round(time.time() - t0, 1),
+        }
+        history.append(row)
+        log(row)
+        if score >= best:
+            best = score
+            torch.save({"channels": channels, "state_dict": model.state_dict()}, out_dir / "microball.pt")
+
+    ckpt = torch.load(out_dir / "microball.pt", map_location="cpu", weights_only=True)
+    model.cpu().load_state_dict(ckpt["state_dict"])
+    model.eval()
+    pbm_path = export_pbm(model, out_dir / "microball.pbm")
+    onnx_err = None
+    try:
+        export_onnx(model, out_dir / "microball.onnx")
+    except Exception as e:
+        onnx_err = f"{type(e).__name__}: {e}"
+    return {
+        "channels": list(channels),
+        "params": n_params,
+        "pbm_bytes": pbm_path.stat().st_size,
+        "onnx_error": onnx_err,
+        "best_val_score": round(best, 4),
+        "history": history,
+        "device": dev.type,
+        "train_labels": len(tds),
+        "val_labels": len(vds),
+    }
 
 
 def train_microball(

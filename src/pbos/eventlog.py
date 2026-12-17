@@ -81,15 +81,19 @@ class EventLog:
             (session_id, ts, frame, type, slot, x, y, u, v, conf, source, json.dumps(extra) if extra else None))
         return int(cur.lastrowid)
 
-    def add_rally(self, session_id: str, start: float, end: float, hits: int, bounces: int) -> int:
+    def add_rally(self, session_id: str, start: float, end: float, hits: int, bounces: int,
+                  winner_team: str | None = None, outcome_source: str | None = None,
+                  end_reason: str | None = None) -> int:
         n = self.conn.execute("SELECT COUNT(*) FROM rallies WHERE session_id=?", (session_id,)).fetchone()[0]
         row = self.conn.execute(
             "SELECT slot FROM events WHERE session_id=? AND type='contact' AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 1",
             (session_id, start - 1e-6, end + 1e-6)).fetchone()
         cur = self.conn.execute(
-            "INSERT INTO rallies (session_id, rally_no, start_ts, end_ts, hits, bounces, server_slot)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (session_id, n + 1, start, end, hits, bounces, row[0] if row else None))
+            "INSERT INTO rallies (session_id, rally_no, start_ts, end_ts, hits, bounces, server_slot,"
+            " winner_team, outcome_source, end_reason)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (session_id, n + 1, start, end, hits, bounces, row[0] if row else None,
+             winner_team, outcome_source, end_reason))
         rid = int(cur.lastrowid)
         self.conn.execute(
             "UPDATE events SET rally_id=? WHERE session_id=? AND rally_id IS NULL AND ts BETWEEN ? AND ?",

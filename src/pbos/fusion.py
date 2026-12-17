@@ -63,6 +63,8 @@ class Rally:
     end: float
     hits: int
     bounces: int
+    last_hit_t: float = 0.0
+    events: list[Contact] = field(default_factory=list)
 
 
 @dataclass
@@ -76,7 +78,7 @@ class _Frame:
 
 class ContactFusion:
     def __init__(self, window_s: float = 0.12, settle_s: float = 0.45, reach: float = 0.5,
-                 min_hit_gap_s: float = 0.15, same_side_gap_s: float = 0.75, max_court_dist_ft: float = 9.0,
+                 min_hit_gap_s: float = 0.15, same_side_gap_s: float = 0.75, max_court_dist_ft: float = 13.5,
                  history_s: float = 1.2, require_audio: bool = True, flight_lookback_s: float = 0.35):
         self.require_audio = require_audio  # set False when the recording has no usable audio
         self.flight_lookback_s = flight_lookback_s
@@ -113,15 +115,20 @@ class ContactFusion:
 
     def _nearest_wrist(self, uv: np.ndarray, players: dict[str, PlayerSnapshot],
                        ball_xy: np.ndarray | None = None) -> tuple[str | None, float]:
-        """Owner of the wrist nearest to uv, and that distance in units of the owner's box height."""
+        """Owner of the wrist (or upper-body fallback when far-court wrists are missing) nearest to uv,
+        in units of the owner's box height (scaled slightly for small far-court players)."""
         best, best_d = None, np.inf
         for slot, p in players.items():
-            if len(p.wrists) == 0:
-                continue
             if ball_xy is not None and np.linalg.norm(p.court_xy - ball_xy) > self.max_court_dist_ft:
                 continue
-            h = max(p.box[3] - p.box[1], 1.0)
-            d = float(np.min(np.linalg.norm(p.wrists - uv, axis=1))) / h
+            h = max(float(p.box[3] - p.box[1]), 1.0)
+            scale = 1.25 if h < 120.0 else 1.0  # paddle extends further relative to small far-court boxes
+            if len(p.wrists) > 0:
+                d = float(np.min(np.linalg.norm(p.wrists - uv, axis=1))) / (h * scale)
+            else:
+                # Far-court pose fallback: upper-body midpoint of the player box.
+                body = np.array([(p.box[0] + p.box[2]) * 0.5, p.box[1] + 0.42 * h], dtype=np.float64)
+                d = float(np.linalg.norm(body - uv)) / (h * scale) * 1.15
             if d < best_d:
                 best, best_d = slot, d
         return best, best_d
@@ -211,25 +218,36 @@ class ContactFusion:
 @dataclass
 class RallyTracker:
     gap_s: float = 3.0
+    max_trailing_bounce_s: float = 1.6
     current: Rally | None = None
     rallies: list[Rally] = field(default_factory=list)
+    _trailing_bounces: int = 0
 
     def on_contact(self, c: Contact) -> Rally | None:
         """Feed contacts in time order. Returns a rally if this contact closed the previous one."""
         closed = self.step(c.t)
         if c.kind == "hit":
             if self.current is None:
-                self.current = Rally(c.t, c.t, 0, 0)
+                self.current = Rally(c.t, c.t, 0, 0, last_hit_t=c.t)
             self.current.hits += 1
             self.current.end = c.t
+            self.current.last_hit_t = c.t
+            self.current.events.append(c)
+            self._trailing_bounces = 0
         elif self.current is not None:
-            self.current.bounces += 1
-            self.current.end = c.t
+            # Count bounces that belong to the last shot (up to 2 within 1.6 s) without letting
+            # dead-ball bouncing chains extend the rally or merge it into the next point.
+            if (c.t - self.current.last_hit_t) <= self.max_trailing_bounce_s and self._trailing_bounces < 2:
+                self.current.bounces += 1
+                self.current.end = c.t
+                self.current.events.append(c)
+                self._trailing_bounces += 1
         return closed
 
     def step(self, t: float) -> Rally | None:
-        if self.current is not None and t - self.current.end > self.gap_s:
+        if self.current is not None and (t - self.current.last_hit_t > self.gap_s or t - self.current.end > self.gap_s):
             done, self.current = self.current, None
+            self._trailing_bounces = 0
             self.rallies.append(done)
             return done
         return None

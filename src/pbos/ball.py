@@ -330,15 +330,20 @@ class Flight:
         return float(np.linalg.norm(dp) / dt * FT_PER_S_TO_KMH)
 
     def plausible(self, t_end: float | None = None) -> bool:
-        """Small residual, sane speed, and the arc stays around the court (and above the floor)
-        for the whole time it was observed."""
-        if not (self.rms_px < 4.5 and self.horizontal_kmh < 160.0):
+        """Small residual, sane speed, and the arc stays around THIS court (rejecting adjacent courts)
+        and above the floor for the whole time it was observed."""
+        if not (self.rms_px < 4.5 and self.horizontal_kmh < 150.0):
             return False
-        for t in (self.t0, t_end if t_end is not None else self.t0):
+        t1 = t_end if t_end is not None else self.t0
+        t_mid = 0.5 * (self.t0 + t1)
+        near_play = False
+        for t in (self.t0, t_mid, t1):
             x, y, z = self.position(t)
-            if not (-12 <= x <= court.WIDTH_FT + 12 and -15 <= y <= court.LENGTH_FT + 15 and -1.0 <= z <= 25.0):
+            if not (-7.0 <= x <= court.WIDTH_FT + 7.0 and -12.0 <= y <= court.LENGTH_FT + 12.0 and -0.8 <= z <= 25.0):
                 return False
-        return True
+            if -4.0 <= x <= court.WIDTH_FT + 4.0 and -8.0 <= y <= court.LENGTH_FT + 8.0:
+                near_play = True
+        return near_play
 
 
 def fit_ballistic(ts, uvs, P: np.ndarray, iterations: int = 3, drag_coeff: float = 0.0,
@@ -468,11 +473,12 @@ class BallTracker:
     def __init__(self, calib: Calibration, camera: Camera3D | None, min_fit: int = 5, break_px: float = 7.0,
                  gate_px: float = 45.0, max_gap_s: float = 0.3, max_coast_s: float = 0.5, min_coast_s: float = 0.15,
                  reach_base_px: float = 20.0, reach_px_per_s: float = 1500.0, reach_max_px: float = 160.0,
-                 speed_min_points: int = 8, speed_max_kmh: float = 110.0, stale_points: int = 8,
-                 max_hypotheses: int = 8, hyp_window: int = 12, acquire_mask: np.ndarray | None = None,
-                 drag_coeff: float = 0.0):
+                 speed_min_points: int = 8, speed_min_kmh: float = 10.0, speed_max_kmh: float = 110.0,
+                 stale_points: int = 8, max_hypotheses: int = 8, hyp_window: int = 12,
+                 acquire_mask: np.ndarray | None = None, drag_coeff: float = 0.0):
         self.calib = calib
         self.speed_min_points = speed_min_points
+        self.speed_min_kmh = speed_min_kmh
         self.speed_max_kmh = speed_max_kmh
         self.camera = camera
         self.min_fit = min_fit
@@ -498,7 +504,9 @@ class BallTracker:
         self._hyps: list[_Hypothesis] = []
         self._seg_id = 0
         self.flights: dict[int, Flight] = {}  # recent seg_id -> most mature fitted Flight
+        self.seg_last_det_t: dict[int, float] = {}  # recent seg_id -> last real detection timestamp
         self.last_kmh: float | None = None
+        self._low_bounce_streak: int = 0
 
     @staticmethod
     def _compute_ref_scale(calib: Calibration) -> float:
@@ -519,6 +527,9 @@ class BallTracker:
         if len(self.flights) > 64:
             for k in sorted(self.flights)[:len(self.flights) - 48]:
                 self.flights.pop(k, None)
+        if len(self.seg_last_det_t) > 128:
+            for k in sorted(self.seg_last_det_t)[:len(self.seg_last_det_t) - 96]:
+                self.seg_last_det_t.pop(k, None)
         return self._seg_id
 
     def set_geometry(self, calib: Calibration, camera: Camera3D | None) -> None:
@@ -543,27 +554,54 @@ class BallTracker:
             return self._seg[-1][1]
         return None
 
-    def _fit(self, pts, anchors=()) -> Flight | None:
-        # Always require min_fit points to confirm an arc (prevents 3 noisy points from validating a
-        # non-ball blob); anchors still stabilize 3D depth and look-ahead back-fills frames 1..min_fit-1.
-        if self.camera is None or len(pts) < self.min_fit:
+    def _fit(self, pts, anchors=(), min_pts: int | None = None) -> Flight | None:
+        # Always require min_fit points to confirm an arc online (prevents 3 noisy points from validating
+        # a non-ball blob); closing segments with BOTH start & end anchors may pass min_pts=3.
+        req = self.min_fit if min_pts is None else min_pts
+        if self.camera is None or len(pts) < req:
             return None
         uvs = self.camera.undistort([p[1] for p in pts])
         f = fit_ballistic([p[0] for p in pts], uvs, self.camera.P,
                           drag_coeff=self.drag_coeff, anchors=anchors)
         if f.plausible(pts[-1][0]):
             return f
-        # If an outdated anchor spoiled a longer segment, retry unanchored.
-        if anchors:
+        # If an outdated anchor spoiled a fit, retry unanchored — but on short 5-6 pt segments
+        # reject an unanchored fallback that teleports far from the start anchor (prevents
+        # hallucinating a kinked 4+1 hit segment as a fake parabola 30 ft near the camera).
+        if anchors and len(pts) >= self.min_fit:
             f = fit_ballistic([p[0] for p in pts], uvs, self.camera.P, drag_coeff=self.drag_coeff)
-            return f if f.plausible(pts[-1][0]) else None
+            if f.plausible(pts[-1][0]):
+                if len(pts) >= max(self.min_fit + 2, 7):
+                    return f
+                t_a, xyz_a, sig_a = anchors[0]
+                finite = np.isfinite(sig_a)
+                if not np.any(finite) or float(np.linalg.norm((f.position(t_a) - xyz_a)[finite])) <= 12.0:
+                    return f
         return None
 
     def _close_segment(self, t_end: float, uv_end: np.ndarray, events: list[BallEvent],
-                       player_xy: np.ndarray | None = None) -> None:
+                       player_xy: np.ndarray | None = None,
+                       next_pt: tuple[float, np.ndarray] | None = None,
+                       end_xyz: np.ndarray | None = None) -> None:
         pts = [p for p in self._seg if p[0] <= t_end]
         anc = (self._start_anchor,) if self._start_anchor is not None else ()
         flight = self._fit(pts, anchors=anc) if len(pts) >= self.min_fit else None
+
+        # Short flights (3-4 frames, e.g. fast kitchen volleys/dinks): solvable when BOTH start
+        # and end 3D anchors exist (previous bounce/hitter + receiver court location or next arc).
+        if flight is None and 3 <= len(pts) < self.min_fit and self._start_anchor is not None:
+            short_end = None
+            if end_xyz is not None:
+                short_end = (t_end, np.asarray(end_xyz, dtype=np.float64), np.array([1.2, 1.2, 1.2]))
+            elif player_xy is not None:
+                short_end = (t_end, np.array([player_xy[0], player_xy[1], 3.0]), np.array([2.2, 2.2, 2.2]))
+            if short_end is not None:
+                short_f = self._fit(pts, anchors=(self._start_anchor, short_end), min_pts=3)
+                if short_f is not None and short_f.rms_px < 2.8 and short_f.horizontal_kmh <= 110.0:
+                    p_end_s = short_f.position(t_end)
+                    if -0.3 <= float(p_end_s[2]) <= 12.0:
+                        flight = short_f
+
         if flight is None:
             # Even without an incoming arc, anchor the next flight to the hitter if known.
             self._start_anchor = (
@@ -571,14 +609,37 @@ class BallTracker:
                 if player_xy is not None else None
             )
             return  # no verified arc: not evidence of a hit or bounce (rolling, carried, noise)
-        self.flights[self._seg_id] = flight
-        kmh = flight.avg_horizontal_kmh(t_end) if self.drag_coeff > 0 else flight.horizontal_kmh
-        if len(pts) >= self.speed_min_points and kmh <= self.speed_max_kmh:
-            self.last_kmh = kmh  # only well-observed flights drive the speed card
+
         # Ending low and falling = bounce (ground point -> exact court position); otherwise a hit.
+        # If a player's paddle (player_xy) is right at the break and the ball isn't on the floor,
+        # prefer hit over bounce so low volleys aren't pulled onto the z=0 plane.
         z_end = float(flight.position(t_end)[2])
         vz_end = float(flight.velocity(t_end)[2])
-        is_bounce = z_end < 1.5 and vz_end < 0
+        is_bounce = z_end < (0.6 if player_xy is not None else 1.5) and vz_end < 0
+
+        # Two-endpoint refinement: pin the closing end to touchdown z=0 (bounce, z-only so
+        # rays set x,y with zero parallax bias) or receiver court xy (hit) to curb depth drift.
+        if len(pts) >= self.min_fit:
+            end_anc = None
+            if is_bounce:
+                t_b0 = flight.ground_hit_time(t_end, dt_lo=-0.04, dt_hi=0.06)
+                if t_b0 is not None:
+                    end_anc = (t_b0, np.array([0.0, 0.0, 0.0]), np.array([np.inf, np.inf, 0.15]))
+            elif player_xy is not None:
+                z_est = float(np.clip(z_end, 0.8, 6.0))
+                end_anc = (t_end, np.array([player_xy[0], player_xy[1], z_est]), np.array([2.2, 2.2, 2.2]))
+            if end_anc is not None:
+                refined = self._fit(pts, anchors=anc + (end_anc,))
+                if refined is not None and refined.rms_px <= max(flight.rms_px + 0.6, 2.8):
+                    flight = refined
+                    z_end = float(flight.position(t_end)[2])
+                    vz_end = float(flight.velocity(t_end)[2])
+                    is_bounce = z_end < (0.6 if player_xy is not None else 1.5) and vz_end < 0
+
+        self.flights[self._seg_id] = flight
+        kmh = flight.avg_horizontal_kmh(t_end) if self.drag_coeff > 0 else flight.horizontal_kmh
+        if len(pts) >= self.speed_min_points and self.speed_min_kmh <= kmh <= self.speed_max_kmh:
+            self.last_kmh = kmh  # only live, well-observed flights drive the speed card (not dead rolls)
         t_ev, uv_ev = t_end, uv_end
         if is_bounce:
             # Solve exact sub-frame touchdown z(t)=0 rather than using the last in-air frame.
@@ -590,7 +651,16 @@ class BallTracker:
             else:
                 xy = self.calib.image_to_court([uv_end])[0]
             self._start_anchor = (t_ev, np.array([xy[0], xy[1], 0.0]), np.array([0.4, 0.4, 0.15]))
+            # Suppress repeated low-energy dead-ball bounce chains after a point ends.
+            max_z = max(float(flight.position(p[0])[2]) for p in pts)
+            if kmh < 12.0 and max_z < 1.8:
+                self._low_bounce_streak += 1
+                if self._low_bounce_streak >= 2:
+                    return
+            else:
+                self._low_bounce_streak = 0
         else:
+            self._low_bounce_streak = 0
             p_end = flight.position(t_end)
             xy = p_end[:2]
             if player_xy is not None:
@@ -664,8 +734,10 @@ class BallTracker:
                     chosen = cand.uv
                     self._new_seg_id()
                     self._seg, self._trail = [(t, chosen)], [chosen]
-        elif self._flight is None or chosen is None:
-            # The main track has no arc, or lost the ball this frame: take a side track that has one.
+        elif chosen is None or (self._flight is None and (self._start_anchor is None or len(self._seg) >= self.min_fit)):
+            # Take a side track with a verified arc if the main track missed, if a cold-started
+            # main track has no arc, or if an anchored track still failed to fit by min_fit pts.
+            # Never hijack a real ball during its first 1..min_fit-1 frames right after a hit/bounce.
             h = self._best_hypothesis(t, need_arc=True)
             if h is not None:
                 chosen = self._adopt(h)
@@ -679,15 +751,35 @@ class BallTracker:
             self._reset()
             chosen = None
 
+        if chosen is not None and self._seg_id:
+            self.seg_last_det_t[self._seg_id] = t
         if self._flight is not None:
             self.flights[self._seg_id] = self._flight
         state = BallState(uv=chosen, trail=list(self._trail), last_kmh=self.last_kmh, events=events,
                           seg_id=self._seg_id if self._seg else 0)
         if self._flight is not None:
-            state.xyz = self._flight.position(t)
-            state.flight_kmh = self._flight.horizontal_kmh
-            if chosen is None and self.camera is not None:
-                state.predicted_uv = self.camera.project(state.xyz)[0]
+            xyz = self._flight.position(t)
+            if chosen is not None:
+                state.xyz = xyz
+                state.flight_kmh = self._flight.horizontal_kmh
+            elif self.camera is not None:
+                # Only emit open-loop coasting predictions for mature, tight, in-frame, above-floor arcs.
+                gap = t - self._seg[-1][0]
+                span = self._seg[-1][0] - self._seg[0][0]
+                pred_uv = self.camera.project(xyz)[0]
+                w_img, h_img = self.calib.image_size
+                if (
+                    len(self._seg) >= 7
+                    and self._flight.rms_px <= 2.2
+                    and self._flight.horizontal_kmh <= 115.0
+                    and gap <= min(0.25, 0.7 * span)
+                    and xyz[2] >= -0.15
+                    and 0.0 <= pred_uv[0] < w_img
+                    and 0.0 <= pred_uv[1] < h_img
+                ):
+                    state.xyz = xyz
+                    state.flight_kmh = self._flight.horizontal_kmh
+                    state.predicted_uv = pred_uv
         return state
 
     def _choose(self, t: float, candidates: list[BallCandidate]) -> tuple[BallCandidate, bool] | None:
@@ -711,12 +803,19 @@ class BallTracker:
 
     def _add_point(self, t: float, uv: np.ndarray, off_arc: bool, events: list[BallEvent],
                    audio_pop: bool = False, player_xy: np.ndarray | None = None) -> None:
+        # Even before an arc reaches min_fit (3-4 frame kitchen volley), an audio pop paired
+        # with a clear 2D velocity break signals contact and lets two-endpoint fitting close it.
+        if not off_arc and audio_pop and self._flight is None and len(self._seg) >= 3:
+            pred = self._predict(t)
+            if pred is not None and np.linalg.norm(uv - pred) > self.break_px * self._px_scale(pred):
+                off_arc = True
         if off_arc:
             self._pending.append((t, uv))
             need_pending = 1 if audio_pop else 2
             if len(self._pending) >= need_pending:
                 # Velocity changed between the last good point and the first pending one.
-                self._close_segment(self._seg[-1][0], self._seg[-1][1], events, player_xy=player_xy)
+                self._close_segment(self._seg[-1][0], self._seg[-1][1], events,
+                                    player_xy=player_xy, next_pt=self._pending[0])
                 self._new_seg_id()
                 self._seg, self._pending, self._flight = list(self._pending), [], None
         else:
@@ -728,19 +827,20 @@ class BallTracker:
         """Extend the side tracks with candidates the main track didn't take; returns the unused ones."""
         self._hyps = [h for h in self._hyps if t - h.pts[-1][0] <= self.max_gap_s]
         free = list(candidates)
-        for h in sorted(self._hyps, key=lambda h: -len(h.pts)):
+        for h in sorted(self._hyps, key=lambda h: (h.junk, -len(h.pts))):
             if not free:
                 break
             last_t, last_uv = h.pts[-1]
             k = None
-            if h.flight is not None and self.camera is not None:
+            if not h.junk and h.flight is not None and self.camera is not None:
                 pred = self._project(h.flight, t)
                 dists = [np.linalg.norm(c.uv - pred) for c in free]
                 if min(dists) <= self.gate_px * self._px_scale(pred):
                     k = int(np.argmin(dists))
             if k is None:
                 dists = [np.linalg.norm(c.uv - last_uv) for c in free]
-                if min(dists) > self._reach(t - last_t):
+                lim = min(22.0, self._reach(t - last_t)) if h.junk else self._reach(t - last_t)
+                if min(dists) > lim:
                     continue
                 k = int(np.argmin(dists))
             h.pts = (h.pts + [(t, free.pop(k).uv)])[-self.hyp_window:]
@@ -759,7 +859,16 @@ class BallTracker:
                 and (h.flight is not None or not need_arc)]
         if not live:
             return None
-        return max(live, key=lambda h: (h.flight is not None, len(h.pts)))
+
+        def _score(h: _Hypothesis):
+            on_court = 0
+            if h.flight is not None:
+                p = h.flight.position(t)
+                if -2.0 <= p[0] <= court.WIDTH_FT + 2.0 and -6.0 <= p[1] <= court.LENGTH_FT + 6.0:
+                    on_court = 1
+            return (h.flight is not None, on_court, len(h.pts))
+
+        return max(live, key=_score)
 
     def _adopt(self, h: _Hypothesis) -> np.ndarray:
         """Make a side track the main one. A main track without an arc goes back to the side tracks."""
@@ -788,7 +897,8 @@ class BallTracker:
             fit = self._fit(tail)
             if fit is not None:
                 head_end = self._seg[-self.min_fit - 1]
-                self._close_segment(head_end[0], head_end[1], events)
+                self._close_segment(head_end[0], head_end[1], events, next_pt=tail[0],
+                                    end_xyz=fit.position(head_end[0]))
                 self._new_seg_id()
                 self._seg, self._flight = list(tail), fit
                 self.flights[self._seg_id] = fit
@@ -817,17 +927,23 @@ def detect_and_track(detector: BallDetector, tracker: BallTracker, frame: np.nda
             detector.push_bgr(frame)
         hint = tracker.search_hint(t)
         locked = tracker._flight is not None and hint is not None and hint[0] is not None
-        need_refresh = audio_pop or (getattr(detector, "_crop_streak", 0) >= 8)
+        need_refresh = audio_pop or (getattr(detector, "_crop_streak", 0) >= 10)
         if locked and not need_refresh:
             uv, radius = hint
             cands = detector.detect_crop(uv, crop_size=detector.crop_size, thr=detector.threshold)
-            if not any(np.linalg.norm(c.uv - uv) <= radius for c in cands):
+            near_ok = any(np.linalg.norm(c.uv - uv) <= max(radius, 36.0) for c in cands)
+            if not near_ok:
                 extra = [c for c in detector.decode_last(detector.search_threshold)
                          if np.linalg.norm(c.uv - uv) <= radius]
-                cands = extra or cands
-            if not cands:
-                # Crop missed (e.g. abrupt hit/re-acquire): fall back to full court on same frame.
+                if extra:
+                    cands = extra
+                    near_ok = True
+            if not near_ok:
+                # Crop missed near expected arc (e.g. abrupt hit/bounce): fall back to full court.
                 cands = detector.detect_full(detector.threshold)
+                if not any(np.linalg.norm(c.uv - uv) <= radius for c in cands):
+                    cands = cands + [c for c in detector.decode_last(detector.search_threshold)
+                                     if np.linalg.norm(c.uv - uv) <= radius]
         else:
             cands = detector.detect_full(detector.threshold)
             if hint is not None and hint[0] is not None:
