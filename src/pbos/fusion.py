@@ -10,6 +10,8 @@ Rules (all thresholds are parameters, to be tuned against labelled rallies):
 - direction change near a wrist, with a pop                   -> hit (credited to that player);
   without audio in the recording, a vision "hit" near a wrist is accepted instead
 - direction change away from wrists, low and falling           -> bounce (court position exact)
+- contact from a solved 3D path (`BallEvent.solved`): its bounce / hit answer is kept; a hit still
+  needs a wrist nearby, but no pop
 - pop with no direction change, the ball at a wrist, and the ball in flight (on a fitted arc)
   just before -> hit (contact hidden from the camera). "In flight" rules out a ball held in a hand
   between points while a neighbouring court pops.
@@ -151,7 +153,9 @@ class ContactFusion:
             slot, d = self._nearest_wrist(e.uv, players, ball_xy)
             near = d <= self.reach
             when = onset.t if onset else e.t
-            if near and (onset is not None or (e.kind == "hit" and not self.require_audio)):
+            if e.solved and e.kind == "bounce":
+                near = False  # the 3D path put the ball on the ground there, at a player's feet or not
+            if near and (onset is not None or (e.kind == "hit" and (e.solved or not self.require_audio))):
                 if onset is not None:
                     self._onsets.remove(onset)
                 self._pending.append(Contact(when, "hit", "audio+vision" if onset else "vision", slot,

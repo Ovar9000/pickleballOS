@@ -1,0 +1,3435 @@
+{
+"video": "dsrgtsdg.mp4",
+"fps": 29.97,
+"labels": [
+{
+"frame": 11390,
+"u": 687.2335801620377,
+"v": 500.3348129317135,
+"visible": true,
+"source": "human",
+"orig": [
+685.0,
+499.0,
+true
+],
+"status": "play",
+"area": 24
+},
+{
+"frame": 11394,
+"u": 768.1722527278619,
+"v": 484.06678446587847,
+"visible": true,
+"source": "human",
+"orig": [
+766.0,
+483.0,
+true
+],
+"status": "play",
+"area": 35
+},
+{
+"frame": 11396,
+"u": 808.2875507836004,
+"v": 483.5464483748634,
+"visible": true,
+"source": "human",
+"orig": [
+808.0,
+482.0,
+true
+],
+"status": "play",
+"area": 35
+},
+{
+"frame": 11399,
+"u": 774.0160916036801,
+"v": 455.1679324348801,
+"visible": true,
+"source": "human",
+"orig": [
+775.0,
+454.0,
+true
+],
+"status": "play",
+"area": 23
+},
+{
+"frame": 11403,
+"u": 664.3273704501241,
+"v": 408.2959324040888,
+"visible": true,
+"source": "human",
+"orig": [
+664.0,
+407.0,
+true
+],
+"status": "play",
+"area": 27
+},
+{
+"frame": 11440,
+"u": 62.47873337734351,
+"v": 454.0961523480433,
+"visible": true,
+"source": "human",
+"orig": [
+62.0,
+454.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 11444,
+"u": 94.63153521809768,
+"v": 441.4983239000977,
+"visible": true,
+"source": "human",
+"orig": [
+95.0,
+440.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 11447,
+"u": 120.33753803907354,
+"v": 442.115038046838,
+"visible": true,
+"source": "human",
+"orig": [
+119.0,
+441.0,
+true
+],
+"status": "play",
+"area": 39
+},
+{
+"frame": 11448,
+"u": 129.17547725210977,
+"v": 444.81123997155936,
+"visible": true,
+"source": "human",
+"orig": [
+131.0,
+444.0,
+true
+],
+"status": "play",
+"area": 39
+},
+{
+"frame": 11450,
+"u": 147.75671666239614,
+"v": 454.5573540614841,
+"visible": true,
+"source": "human",
+"orig": [
+151.0,
+454.0,
+true
+],
+"status": "play",
+"area": 43
+},
+{
+"frame": 11456,
+"u": 209.66533897422798,
+"v": 517.1501448348279,
+"visible": true,
+"source": "human",
+"orig": [
+211.0,
+514.0,
+true
+],
+"status": "play",
+"area": 46
+},
+{
+"frame": 11478,
+"u": 235.48727790202028,
+"v": 437.65579567208374,
+"visible": true,
+"source": "human",
+"orig": [
+238.0,
+437.0,
+true
+],
+"status": "play",
+"area": 44
+},
+{
+"frame": 11479,
+"u": 229.83678712310558,
+"v": 433.2093429724047,
+"visible": true,
+"source": "human",
+"orig": [
+229.0,
+431.0,
+true
+],
+"status": "play",
+"area": 45
+},
+{
+"frame": 11483,
+"u": 208.42978703619758,
+"v": 428.25599332382785,
+"visible": true,
+"source": "human",
+"orig": [
+211.0,
+427.0,
+true
+],
+"status": "play",
+"area": 40
+},
+{
+"frame": 11499,
+"u": 200.7278694720509,
+"v": 535.5087061419371,
+"visible": true,
+"source": "human",
+"orig": [
+202.0,
+533.0,
+true
+],
+"status": "play",
+"area": 34
+},
+{
+"frame": 11519,
+"u": 234.80974023599262,
+"v": 523.2675554357122,
+"visible": true,
+"source": "human",
+"orig": [
+235.0,
+523.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 11525,
+"u": 243.70026574612433,
+"v": 525.9158077627682,
+"visible": true,
+"source": "human",
+"orig": [
+245.0,
+523.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 11539,
+"u": 261.6371158472778,
+"v": 533.8262135121255,
+"visible": true,
+"source": "human",
+"orig": [
+264.0,
+533.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 11548,
+"u": 271.6320299713892,
+"v": 537.5833020929609,
+"visible": true,
+"source": "human",
+"orig": [
+274.0,
+537.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 11549,
+"u": 272.6511786661744,
+"v": 538.6657918132015,
+"visible": true,
+"source": "human",
+"orig": [
+276.0,
+535.0,
+true
+],
+"status": "play",
+"area": 29
+},
+{
+"frame": 11551,
+"u": 981.0,
+"v": 431.0,
+"visible": false,
+"source": "human",
+"orig": [
+981.0,
+431.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11555,
+"u": 983.0,
+"v": 462.0,
+"visible": false,
+"source": "human",
+"orig": [
+983.0,
+462.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11575,
+"u": 913.0,
+"v": 498.0,
+"visible": false,
+"source": "human",
+"orig": [
+913.0,
+498.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 11577,
+"u": 904.0,
+"v": 502.0,
+"visible": false,
+"source": "human",
+"orig": [
+904.0,
+502.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 11581,
+"u": 890.0,
+"v": 488.0,
+"visible": false,
+"source": "human",
+"orig": [
+890.0,
+488.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 11594,
+"u": 862.0,
+"v": 424.0,
+"visible": false,
+"source": "human",
+"orig": [
+862.0,
+424.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11627,
+"u": 919.0,
+"v": 454.0,
+"visible": false,
+"source": "human",
+"orig": [
+919.0,
+454.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11640,
+"u": 349.4089728368781,
+"v": 405.69497693728226,
+"visible": true,
+"source": "human",
+"orig": [
+350.0,
+403.0,
+true
+],
+"status": "play",
+"area": 15
+},
+{
+"frame": 11644,
+"u": 274.9496112587625,
+"v": 427.7078608684127,
+"visible": true,
+"source": "human",
+"orig": [
+277.0,
+426.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 11645,
+"u": 259.4453564170813,
+"v": 434.3838228036337,
+"visible": true,
+"source": "human",
+"orig": [
+261.0,
+434.0,
+true
+],
+"status": "play",
+"area": 21
+},
+{
+"frame": 11647,
+"u": 173.0,
+"v": 404.0,
+"visible": false,
+"source": "human",
+"orig": [
+173.0,
+404.0,
+true
+],
+"status": "ignore"
+},
+{
+"frame": 11651,
+"u": 169.0,
+"v": 407.0,
+"visible": false,
+"source": "human",
+"orig": [
+169.0,
+407.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11672,
+"u": 312.2204541201337,
+"v": 365.5314336930589,
+"visible": true,
+"source": "human",
+"orig": [
+312.0,
+362.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 11676,
+"u": 366.69051023745936,
+"v": 371.67738549365464,
+"visible": true,
+"source": "human",
+"orig": [
+370.0,
+372.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 11684,
+"u": 500.58685198336684,
+"v": 437.0284161609452,
+"visible": true,
+"source": "human",
+"orig": [
+503.0,
+436.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 11692,
+"u": 683.9232984774421,
+"v": 586.7298005200271,
+"visible": true,
+"source": "human",
+"orig": [
+685.0,
+584.0,
+true
+],
+"status": "play",
+"area": 44
+},
+{
+"frame": 11693,
+"u": 700.3378008686783,
+"v": 576.0806039680442,
+"visible": true,
+"source": "human",
+"orig": [
+700.0,
+573.0,
+true
+],
+"status": "play",
+"area": 45
+},
+{
+"frame": 11713,
+"u": 495.73809699357395,
+"v": 362.65969942520115,
+"visible": true,
+"source": "human",
+"orig": [
+499.0,
+360.0,
+true
+],
+"status": "play",
+"area": 34
+},
+{
+"frame": 11718,
+"u": 445.4388108368168,
+"v": 377.41270008386675,
+"visible": true,
+"source": "human",
+"orig": [
+446.0,
+378.0,
+true
+],
+"status": "play",
+"area": 17
+},
+{
+"frame": 11719,
+"u": 437.88574260132924,
+"v": 382.21368957447305,
+"visible": true,
+"source": "human",
+"orig": [
+439.0,
+382.0,
+true
+],
+"status": "play",
+"area": 16
+},
+{
+"frame": 11720,
+"u": 430.3171718888693,
+"v": 389.1299817567779,
+"visible": true,
+"source": "human",
+"orig": [
+430.0,
+388.0,
+true
+],
+"status": "play",
+"area": 20
+},
+{
+"frame": 11723,
+"u": 409.69214035852394,
+"v": 409.94288112372067,
+"visible": true,
+"source": "human",
+"orig": [
+412.0,
+409.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 11727,
+"u": 387.51129518299666,
+"v": 443.5028272025557,
+"visible": true,
+"source": "human",
+"orig": [
+388.0,
+442.0,
+true
+],
+"status": "play",
+"area": 52
+},
+{
+"frame": 11731,
+"u": 378.9650926409944,
+"v": 449.35807631991634,
+"visible": true,
+"source": "human",
+"orig": [
+379.0,
+449.0,
+true
+],
+"status": "play",
+"area": 24
+},
+{
+"frame": 11757,
+"u": 332.3651618007619,
+"v": 520.7355320282661,
+"visible": true,
+"source": "human",
+"orig": [
+332.0,
+518.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 11763,
+"u": 365.0,
+"v": 524.0,
+"visible": false,
+"source": "human",
+"orig": [
+365.0,
+524.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11764,
+"u": 374.0,
+"v": 520.0,
+"visible": false,
+"source": "human",
+"orig": [
+374.0,
+520.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11765,
+"u": 737.4766845287261,
+"v": 489.4246017027157,
+"visible": true,
+"source": "human",
+"orig": [
+381.0,
+492.0,
+true
+],
+"status": "play",
+"note": "real ball visible elsewhere; original click was a guess"
+},
+{
+"frame": 11772,
+"u": 356.08057111255243,
+"v": 439.25802829681476,
+"visible": true,
+"source": "human",
+"orig": [
+358.0,
+440.0,
+true
+],
+"status": "play",
+"area": 36
+},
+{
+"frame": 11778,
+"u": 361.0,
+"v": 407.0,
+"visible": false,
+"source": "human",
+"orig": [
+361.0,
+407.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11790,
+"u": 436.7651908682485,
+"v": 445.1266113720723,
+"visible": true,
+"source": "human",
+"orig": [
+432.0,
+443.0,
+true
+],
+"status": "play",
+"area": 27
+},
+{
+"frame": 11794,
+"u": 415.0,
+"v": 415.0,
+"visible": false,
+"source": "human",
+"orig": [
+415.0,
+415.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11800,
+"u": 561.0034726122618,
+"v": 486.5182742438366,
+"visible": true,
+"source": "human",
+"orig": [
+465.0,
+401.0,
+true
+],
+"status": "play",
+"note": "real ball visible elsewhere; original click was a guess"
+},
+{
+"frame": 11802,
+"u": 551.9118861357592,
+"v": 486.38371777725536,
+"visible": true,
+"source": "human",
+"orig": [
+451.0,
+428.0,
+true
+],
+"status": "play",
+"note": "real ball visible elsewhere; original click was a guess"
+},
+{
+"frame": 11803,
+"u": 547.068680098467,
+"v": 486.44886899353656,
+"visible": true,
+"source": "human",
+"orig": [
+454.0,
+426.0,
+true
+],
+"status": "play",
+"note": "real ball visible elsewhere; original click was a guess"
+},
+{
+"frame": 11805,
+"u": 538.0748435383555,
+"v": 485.81462623977086,
+"visible": true,
+"source": "human",
+"orig": [
+460.0,
+419.0,
+true
+],
+"status": "play",
+"note": "real ball visible elsewhere; original click was a guess"
+},
+{
+"frame": 11836,
+"u": 653.3567598282403,
+"v": 463.04484821062374,
+"visible": true,
+"source": "human",
+"orig": [
+409.0,
+479.0,
+true
+],
+"status": "play",
+"area": 0,
+"note": "real ball visible elsewhere; original click was a guess"
+},
+{
+"frame": 11862,
+"u": 239.0,
+"v": 403.0,
+"visible": false,
+"source": "human",
+"orig": [
+239.0,
+403.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11865,
+"u": 952.378775424802,
+"v": 596.6137037519621,
+"visible": true,
+"source": "human",
+"orig": [
+949.0,
+595.0,
+true
+],
+"status": "play",
+"area": 89
+},
+{
+"frame": 11869,
+"u": 930.7035129287965,
+"v": 519.7827224916205,
+"visible": true,
+"source": "human",
+"orig": [
+931.0,
+518.0,
+true
+],
+"status": "play",
+"area": 17
+},
+{
+"frame": 11870,
+"u": 928.9424094583889,
+"v": 506.5587734494145,
+"visible": true,
+"source": "human",
+"orig": [
+928.0,
+507.0,
+true
+],
+"status": "play",
+"area": 36
+},
+{
+"frame": 11877,
+"u": 922.0,
+"v": 492.0,
+"visible": false,
+"source": "human",
+"orig": [
+922.0,
+492.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 11880,
+"u": 917.0,
+"v": 493.0,
+"visible": false,
+"source": "human",
+"orig": [
+917.0,
+493.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 11897,
+"u": 870.0,
+"v": 477.0,
+"visible": false,
+"source": "human",
+"orig": [
+870.0,
+477.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11899,
+"u": 860.0,
+"v": 469.0,
+"visible": false,
+"source": "human",
+"orig": [
+860.0,
+469.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11901,
+"u": 856.0,
+"v": 454.0,
+"visible": false,
+"source": "human",
+"orig": [
+856.0,
+454.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11923,
+"u": 937.0,
+"v": 505.0,
+"visible": false,
+"source": "human",
+"orig": [
+937.0,
+505.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 11924,
+"u": 935.0,
+"v": 505.0,
+"visible": false,
+"source": "human",
+"orig": [
+935.0,
+505.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11932,
+"u": 916.0,
+"v": 479.0,
+"visible": false,
+"source": "human",
+"orig": [
+916.0,
+479.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 11942,
+"u": 923.0,
+"v": 473.0,
+"visible": false,
+"source": "human",
+"orig": [
+923.0,
+473.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 11960,
+"u": 395.13252162571973,
+"v": 391.99559182884127,
+"visible": true,
+"source": "human",
+"orig": [
+393.0,
+393.0,
+true
+],
+"status": "play",
+"area": 13
+},
+{
+"frame": 11962,
+"u": 371.4914887657225,
+"v": 401.1981760869863,
+"visible": true,
+"source": "human",
+"orig": [
+372.0,
+403.0,
+true
+],
+"status": "play",
+"area": 14
+},
+{
+"frame": 11973,
+"u": 292.0538335333187,
+"v": 426.5269538560259,
+"visible": true,
+"source": "human",
+"orig": [
+292.0,
+426.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 11989,
+"u": 381.73561546674046,
+"v": 319.2499215819422,
+"visible": true,
+"source": "human",
+"orig": [
+379.0,
+318.0,
+true
+],
+"status": "play",
+"area": 16
+},
+{
+"frame": 11991,
+"u": 394.17046573652294,
+"v": 312.5107115784453,
+"visible": true,
+"source": "human",
+"orig": [
+396.0,
+310.0,
+true
+],
+"status": "play",
+"area": 20
+},
+{
+"frame": 12002,
+"u": 475.23417535578847,
+"v": 323.41658565659174,
+"visible": true,
+"source": "human",
+"orig": [
+475.0,
+322.0,
+true
+],
+"status": "play",
+"area": 42
+},
+{
+"frame": 12018,
+"u": 640.6829430890325,
+"v": 539.7208532289585,
+"visible": true,
+"source": "human",
+"orig": [
+640.0,
+537.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 12035,
+"u": 368.3495745357145,
+"v": 417.82575223398965,
+"visible": true,
+"source": "human",
+"orig": [
+370.0,
+417.0,
+true
+],
+"status": "play",
+"area": 29
+},
+{
+"frame": 12038,
+"u": 269.2987670497464,
+"v": 418.6185615724513,
+"visible": true,
+"source": "human",
+"orig": [
+271.0,
+417.0,
+true
+],
+"status": "play",
+"area": 21
+},
+{
+"frame": 12045,
+"u": 227.37175374254022,
+"v": 401.94556392938836,
+"visible": true,
+"source": "human",
+"orig": [
+223.0,
+399.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 12053,
+"u": 328.2590587634426,
+"v": 373.0128516446057,
+"visible": true,
+"source": "human",
+"orig": [
+330.0,
+370.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 12068,
+"u": 356.4833285991595,
+"v": 429.70791131650105,
+"visible": true,
+"source": "human",
+"orig": [
+357.0,
+430.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 12083,
+"u": 290.10048721071865,
+"v": 422.31623020706456,
+"visible": true,
+"source": "human",
+"orig": [
+292.0,
+421.0,
+true
+],
+"status": "play",
+"area": 24
+},
+{
+"frame": 12088,
+"u": 319.42659421657436,
+"v": 427.5112027098271,
+"visible": true,
+"source": "human",
+"orig": [
+321.0,
+426.0,
+true
+],
+"status": "play",
+"area": 30
+},
+{
+"frame": 12106,
+"u": 346.1662187416661,
+"v": 481.3600873628691,
+"visible": true,
+"source": "human",
+"orig": [
+346.0,
+480.0,
+true
+],
+"status": "play",
+"area": 17
+},
+{
+"frame": 12128,
+"u": 305.08303868955306,
+"v": 486.25042279517254,
+"visible": true,
+"source": "human",
+"orig": [
+304.0,
+486.0,
+true
+],
+"status": "play",
+"area": 16
+},
+{
+"frame": 12136,
+"u": 307.4993711039361,
+"v": 455.1208021310307,
+"visible": true,
+"source": "human",
+"orig": [
+310.0,
+453.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 12143,
+"u": 316.0,
+"v": 433.0,
+"visible": true,
+"source": "human",
+"orig": [
+316.0,
+433.0,
+true
+],
+"status": "play",
+"area": 0
+},
+{
+"frame": 12147,
+"u": 343.51853311628514,
+"v": 419.50378235960477,
+"visible": true,
+"source": "human",
+"orig": [
+344.0,
+420.0,
+true
+],
+"status": "play",
+"area": 24
+},
+{
+"frame": 12154,
+"u": 418.61808336613586,
+"v": 389.2713093163729,
+"visible": true,
+"source": "human",
+"orig": [
+421.0,
+388.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 12160,
+"u": 485.2496953936916,
+"v": 400.8794392888189,
+"visible": true,
+"source": "human",
+"orig": [
+492.0,
+400.0,
+true
+],
+"status": "play",
+"area": 19
+},
+{
+"frame": 12162,
+"u": 508.32945605204753,
+"v": 412.88762608159857,
+"visible": true,
+"source": "human",
+"orig": [
+488.0,
+400.0,
+true
+],
+"status": "play",
+"area": 20
+},
+{
+"frame": 12165,
+"u": 543.8715595122385,
+"v": 438.73473754376283,
+"visible": true,
+"source": "human",
+"orig": [
+545.0,
+436.0,
+true
+],
+"status": "play",
+"area": 24
+},
+{
+"frame": 12169,
+"u": 590.6895880192327,
+"v": 490.5425701003115,
+"visible": true,
+"source": "human",
+"orig": [
+593.0,
+484.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 12170,
+"u": 603.0063468156685,
+"v": 506.59059424627463,
+"visible": true,
+"source": "human",
+"orig": [
+605.0,
+509.0,
+true
+],
+"status": "play",
+"area": 19
+},
+{
+"frame": 12172,
+"u": 624.0206821147303,
+"v": 510.9110537978016,
+"visible": true,
+"source": "human",
+"orig": [
+625.0,
+509.0,
+true
+],
+"status": "play",
+"area": 23
+},
+{
+"frame": 12177,
+"u": 668.361644757418,
+"v": 476.7449859446861,
+"visible": true,
+"source": "human",
+"orig": [
+673.0,
+475.0,
+true
+],
+"status": "play",
+"area": 31
+},
+{
+"frame": 12187,
+"u": 728.4079098901227,
+"v": 421.59427297860543,
+"visible": true,
+"source": "human",
+"orig": [
+730.0,
+422.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 12203,
+"u": 805.0,
+"v": 424.0,
+"visible": false,
+"source": "human",
+"orig": [
+805.0,
+424.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 12206,
+"u": 802.0,
+"v": 424.0,
+"visible": false,
+"source": "human",
+"orig": [
+802.0,
+424.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 12222,
+"u": 827.0,
+"v": 407.0,
+"visible": false,
+"source": "human",
+"orig": [
+827.0,
+407.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 12223,
+"u": 828.0,
+"v": 411.0,
+"visible": false,
+"source": "human",
+"orig": [
+828.0,
+411.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 12227,
+"u": 846.0,
+"v": 435.0,
+"visible": false,
+"source": "human",
+"orig": [
+846.0,
+435.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 12252,
+"u": 933.0,
+"v": 444.0,
+"visible": false,
+"source": "human",
+"orig": [
+933.0,
+444.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 12264,
+"u": 909.0,
+"v": 401.0,
+"visible": false,
+"source": "human",
+"orig": [
+909.0,
+401.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 12271,
+"u": 929.591866472152,
+"v": 529.5038942640452,
+"visible": true,
+"source": "human",
+"orig": [
+930.0,
+529.0,
+true
+],
+"status": "play",
+"area": 21
+},
+{
+"frame": 12284,
+"u": 942.3632609220459,
+"v": 507.19669067218285,
+"visible": true,
+"source": "human",
+"orig": [
+942.0,
+506.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 12286,
+"u": 939.0732763603614,
+"v": 525.3586288142372,
+"visible": true,
+"source": "human",
+"orig": [
+942.0,
+518.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 12293,
+"u": 938.7789727285939,
+"v": 446.24305983907016,
+"visible": true,
+"source": "human",
+"orig": [
+940.0,
+440.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 12294,
+"u": 943.0,
+"v": 445.0,
+"visible": false,
+"source": "human",
+"orig": [
+943.0,
+445.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 12298,
+"u": 941.0,
+"v": 448.0,
+"visible": false,
+"source": "human",
+"orig": [
+941.0,
+448.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 12303,
+"u": 953.0,
+"v": 461.0,
+"visible": false,
+"source": "human",
+"orig": [
+953.0,
+461.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 12354,
+"u": 912.5064923524794,
+"v": 437.3513123856667,
+"visible": true,
+"source": "human",
+"orig": [
+913.0,
+436.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 12367,
+"u": 514.3437167903043,
+"v": 395.47110261244336,
+"visible": true,
+"source": "human",
+"orig": [
+517.0,
+393.0,
+true
+],
+"status": "play",
+"area": 30
+},
+{
+"frame": 12370,
+"u": 402.5913500944596,
+"v": 396.92540942424085,
+"visible": true,
+"source": "human",
+"orig": [
+401.0,
+395.0,
+true
+],
+"status": "play",
+"area": 29
+},
+{
+"frame": 12373,
+"u": 302.0460867511628,
+"v": 408.9099191424285,
+"visible": true,
+"source": "human",
+"orig": [
+307.0,
+407.0,
+true
+],
+"status": "play",
+"area": 20
+},
+{
+"frame": 12381,
+"u": 75.41699026057667,
+"v": 481.43309775015996,
+"visible": true,
+"source": "human",
+"orig": [
+77.0,
+481.0,
+true
+],
+"status": "play",
+"area": 23
+},
+{
+"frame": 12385,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12389,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12416,
+"u": 520.6245986631482,
+"v": 420.4116008542226,
+"visible": true,
+"source": "human",
+"orig": [
+523.0,
+422.0,
+true
+],
+"status": "play",
+"area": 30
+},
+{
+"frame": 12417,
+"u": 552.6397402997904,
+"v": 426.9911407779509,
+"visible": true,
+"source": "human",
+"orig": [
+556.0,
+428.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 12450,
+"u": 461.3912899496922,
+"v": 404.8915435833677,
+"visible": true,
+"source": "human",
+"orig": [
+463.0,
+405.0,
+true
+],
+"status": "play",
+"area": 27
+},
+{
+"frame": 12451,
+"u": 477.7270270616918,
+"v": 408.98274488370646,
+"visible": true,
+"source": "human",
+"orig": [
+479.0,
+407.0,
+true
+],
+"status": "play",
+"area": 18
+},
+{
+"frame": 12454,
+"u": 528.4459566957329,
+"v": 425.84874193572443,
+"visible": true,
+"source": "human",
+"orig": [
+531.0,
+428.0,
+true
+],
+"status": "play",
+"area": 19
+},
+{
+"frame": 12455,
+"u": 546.156217744876,
+"v": 434.78119093132545,
+"visible": true,
+"source": "human",
+"orig": [
+547.0,
+433.0,
+true
+],
+"status": "play",
+"area": 19
+},
+{
+"frame": 12456,
+"u": 563.8132678768525,
+"v": 444.277512171431,
+"visible": true,
+"source": "human",
+"orig": [
+565.0,
+442.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 12500,
+"u": 346.4334511237852,
+"v": 361.12402090823633,
+"visible": true,
+"source": "human",
+"orig": [
+348.0,
+359.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 12517,
+"u": 563.0429721575522,
+"v": 447.59003883027157,
+"visible": true,
+"source": "human",
+"orig": [
+565.0,
+445.0,
+true
+],
+"status": "play",
+"area": 32
+},
+{
+"frame": 12518,
+"u": 597.7151151797912,
+"v": 455.84053707896857,
+"visible": true,
+"source": "human",
+"orig": [
+602.0,
+457.0,
+true
+],
+"status": "play",
+"area": 30
+},
+{
+"frame": 12536,
+"u": 531.6520349880318,
+"v": 394.1019619425191,
+"visible": true,
+"source": "human",
+"orig": [
+530.0,
+394.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 12540,
+"u": 493.74654688293555,
+"v": 400.50590752386614,
+"visible": true,
+"source": "human",
+"orig": [
+493.0,
+398.0,
+true
+],
+"status": "play",
+"area": 14
+},
+{
+"frame": 12544,
+"u": 459.4974774621922,
+"v": 417.0034958231108,
+"visible": true,
+"source": "human",
+"orig": [
+458.0,
+412.0,
+true
+],
+"status": "play",
+"area": 16
+},
+{
+"frame": 12568,
+"u": 507.62281163451894,
+"v": 406.39205343301273,
+"visible": true,
+"source": "human",
+"orig": [
+509.0,
+405.0,
+true
+],
+"status": "play",
+"area": 19
+},
+{
+"frame": 12569,
+"u": 521.4070559907002,
+"v": 407.39106812639926,
+"visible": true,
+"source": "human",
+"orig": [
+521.0,
+405.0,
+true
+],
+"status": "play",
+"area": 17
+},
+{
+"frame": 12579,
+"u": 655.3998709093514,
+"v": 452.7607599435474,
+"visible": true,
+"source": "human",
+"orig": [
+657.0,
+445.0,
+true
+],
+"status": "play",
+"area": 32
+},
+{
+"frame": 12582,
+"u": 695.5272397318074,
+"v": 481.0661094626334,
+"visible": true,
+"source": "human",
+"orig": [
+698.0,
+479.0,
+true
+],
+"status": "play",
+"area": 18
+},
+{
+"frame": 12623,
+"u": 95.03802739196071,
+"v": 492.8942553957804,
+"visible": true,
+"source": "human",
+"orig": [
+95.0,
+487.0,
+true
+],
+"status": "play",
+"area": 35
+},
+{
+"frame": 12624,
+"u": 120.73183127425133,
+"v": 480.5460758565644,
+"visible": true,
+"source": "human",
+"orig": [
+122.0,
+478.0,
+true
+],
+"status": "play",
+"area": 24
+},
+{
+"frame": 12628,
+"u": 212.68970715199535,
+"v": 441.3634644042208,
+"visible": true,
+"source": "human",
+"orig": [
+215.0,
+438.0,
+true
+],
+"status": "play",
+"area": 24
+},
+{
+"frame": 12632,
+"u": 294.13036984755945,
+"v": 418.0043030617518,
+"visible": true,
+"source": "human",
+"orig": [
+296.0,
+420.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 12660,
+"u": 625.0071746742525,
+"v": 449.9101069722823,
+"visible": true,
+"source": "human",
+"orig": [
+628.0,
+445.0,
+true
+],
+"status": "play",
+"area": 21
+},
+{
+"frame": 12665,
+"u": 565.6711256667168,
+"v": 425.31536542300404,
+"visible": true,
+"source": "human",
+"orig": [
+568.0,
+425.0,
+true
+],
+"status": "play",
+"area": 15
+},
+{
+"frame": 12668,
+"u": 509.21216214807157,
+"v": 412.1469931856199,
+"visible": true,
+"source": "human",
+"orig": [
+509.0,
+407.0,
+true
+],
+"status": "play",
+"area": 23
+},
+{
+"frame": 12685,
+"u": 165.74348287711044,
+"v": 490.5844021373591,
+"visible": true,
+"source": "human",
+"orig": [
+163.0,
+484.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 12688,
+"u": 109.35277428072317,
+"v": 502.0467420249046,
+"visible": true,
+"source": "human",
+"orig": [
+109.0,
+501.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 12700,
+"u": 204.55129881809643,
+"v": 418.7386776807126,
+"visible": true,
+"source": "human",
+"orig": [
+205.0,
+420.0,
+true
+],
+"status": "play",
+"area": 23
+},
+{
+"frame": 12718,
+"u": 577.4938943897484,
+"v": 445.71641514690623,
+"visible": true,
+"source": "human",
+"orig": [
+577.0,
+445.0,
+true
+],
+"status": "play",
+"area": 16
+},
+{
+"frame": 12722,
+"u": 630.7398624574591,
+"v": 473.37112210430865,
+"visible": true,
+"source": "human",
+"orig": [
+631.0,
+474.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 12725,
+"u": 667.0,
+"v": 433.0,
+"visible": false,
+"source": "human",
+"orig": [
+667.0,
+433.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 12742,
+"u": 535.1499869483275,
+"v": 403.4236768411554,
+"visible": true,
+"source": "human",
+"orig": [
+537.0,
+403.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 12752,
+"u": 329.76377045438244,
+"v": 424.9837869627467,
+"visible": true,
+"source": "human",
+"orig": [
+331.0,
+424.0,
+true
+],
+"status": "play",
+"area": 23
+},
+{
+"frame": 12754,
+"u": 285.4726586499681,
+"v": 437.71662200779093,
+"visible": true,
+"source": "human",
+"orig": [
+287.0,
+437.0,
+true
+],
+"status": "play",
+"area": 16
+},
+{
+"frame": 12759,
+"u": 171.41689485889125,
+"v": 488.9336236363448,
+"visible": true,
+"source": "human",
+"orig": [
+171.0,
+487.0,
+true
+],
+"status": "play",
+"area": 21
+},
+{
+"frame": 12763,
+"u": 99.7355202044543,
+"v": 492.8168618142983,
+"visible": true,
+"source": "human",
+"orig": [
+102.0,
+494.0,
+true
+],
+"status": "play",
+"area": 29
+},
+{
+"frame": 12765,
+"u": 70.88722361368991,
+"v": 484.877833705229,
+"visible": true,
+"source": "human",
+"orig": [
+72.0,
+481.0,
+true
+],
+"status": "play",
+"area": 35
+},
+{
+"frame": 12792,
+"u": 163.03636015004975,
+"v": 521.1171781720965,
+"visible": true,
+"source": "human",
+"orig": [
+165.0,
+517.0,
+true
+],
+"status": "play",
+"area": 34
+},
+{
+"frame": 12824,
+"u": 98.22769388866006,
+"v": 522.1201690402174,
+"visible": true,
+"source": "human",
+"orig": [
+97.0,
+518.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 12832,
+"u": 81.99146732518022,
+"v": 524.6007778459659,
+"visible": true,
+"source": "human",
+"orig": [
+79.0,
+522.0,
+true
+],
+"status": "play",
+"area": 32
+},
+{
+"frame": 12839,
+"u": 67.3499361731957,
+"v": 526.5596540760924,
+"visible": true,
+"source": "human",
+"orig": [
+68.0,
+522.0,
+true
+],
+"status": "play",
+"area": 34
+},
+{
+"frame": 12852,
+"u": 105.2963642641804,
+"v": 526.5532495326071,
+"visible": true,
+"source": "human",
+"orig": [
+104.0,
+524.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 12853,
+"u": 107.68328332322862,
+"v": 527.107920876067,
+"visible": true,
+"source": "human",
+"orig": [
+113.0,
+525.0,
+true
+],
+"status": "play",
+"area": 27
+},
+{
+"frame": 12856,
+"u": 114.6427760558988,
+"v": 526.3371758591004,
+"visible": true,
+"source": "human",
+"orig": [
+114.0,
+525.0,
+true
+],
+"status": "play",
+"area": 30
+},
+{
+"frame": 12858,
+"u": 118.36713627183926,
+"v": 526.4546333410603,
+"visible": true,
+"source": "human",
+"orig": [
+118.0,
+525.0,
+true
+],
+"status": "play",
+"area": 29
+},
+{
+"frame": 12861,
+"u": 124.87357146662485,
+"v": 526.7031951210316,
+"visible": true,
+"source": "human",
+"orig": [
+124.0,
+525.0,
+true
+],
+"status": "play",
+"area": 32
+},
+{
+"frame": 12906,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12913,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12940,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12966,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12967,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12979,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12981,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 12992,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13014,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13023,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13035,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13037,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13048,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13068,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13087,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13090,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13100,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13103,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13107,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13112,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13133,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13135,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13168,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13176,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13201,
+"u": 160.1948364394321,
+"v": 439.02636645853784,
+"visible": true,
+"source": "human",
+"orig": [
+160.0,
+440.0,
+true
+],
+"status": "play",
+"area": 17
+},
+{
+"frame": 13203,
+"u": 157.0296692391891,
+"v": 429.69355894367567,
+"visible": true,
+"source": "human",
+"orig": [
+157.0,
+428.0,
+true
+],
+"status": "play",
+"area": 18
+},
+{
+"frame": 13212,
+"u": 196.0,
+"v": 409.0,
+"visible": false,
+"source": "human",
+"orig": [
+196.0,
+409.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 13214,
+"u": 181.72204976004994,
+"v": 438.92488845302967,
+"visible": true,
+"source": "human",
+"orig": [
+184.0,
+438.0,
+true
+],
+"status": "play",
+"area": 18
+},
+{
+"frame": 13218,
+"u": 194.0,
+"v": 416.0,
+"visible": true,
+"source": "human",
+"orig": [
+194.0,
+416.0,
+true
+],
+"status": "play",
+"area": 0
+},
+{
+"frame": 13224,
+"u": 199.0,
+"v": 411.0,
+"visible": false,
+"source": "human",
+"orig": [
+199.0,
+411.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 13225,
+"u": 197.0,
+"v": 411.0,
+"visible": false,
+"source": "human",
+"orig": [
+197.0,
+411.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 13235,
+"u": 197.0,
+"v": 418.0,
+"visible": false,
+"source": "human",
+"orig": [
+197.0,
+418.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 13265,
+"u": 172.0,
+"v": 426.0,
+"visible": false,
+"source": "human",
+"orig": [
+172.0,
+426.0,
+true
+],
+"status": "held"
+},
+{
+"frame": 13302,
+"u": 409.4478368353957,
+"v": 486.5995355856875,
+"visible": true,
+"source": "human",
+"orig": [
+413.0,
+485.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 13303,
+"u": 434.1027024565801,
+"v": 509.30945923429573,
+"visible": true,
+"source": "human",
+"orig": [
+439.0,
+507.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 13316,
+"u": 841.902699243663,
+"v": 584.549555161737,
+"visible": true,
+"source": "human",
+"orig": [
+842.0,
+581.0,
+true
+],
+"status": "play",
+"area": 47
+},
+{
+"frame": 13321,
+"u": 481.3679399062963,
+"v": 424.3848580641109,
+"visible": true,
+"source": "human",
+"orig": [
+491.0,
+423.0,
+true
+],
+"status": "play",
+"area": 64
+},
+{
+"frame": 13323,
+"u": 397.72854558810815,
+"v": 397.6916533843072,
+"visible": true,
+"source": "human",
+"orig": [
+397.0,
+394.0,
+true
+],
+"status": "play",
+"area": 52
+},
+{
+"frame": 13338,
+"u": 100.27275282134671,
+"v": 405.35136907540686,
+"visible": true,
+"source": "human",
+"orig": [
+102.0,
+403.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 13341,
+"u": 67.81462853669383,
+"v": 427.6084028652583,
+"visible": true,
+"source": "human",
+"orig": [
+70.0,
+428.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 13342,
+"u": 59.09475596480211,
+"v": 435.64581367356686,
+"visible": true,
+"source": "human",
+"orig": [
+58.0,
+441.0,
+true
+],
+"status": "play",
+"area": 36
+},
+{
+"frame": 13343,
+"u": 50.268348947313434,
+"v": 443.7022283903279,
+"visible": true,
+"source": "human",
+"orig": [
+52.0,
+440.0,
+true
+],
+"status": "play",
+"area": 32
+},
+{
+"frame": 13352,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13363,
+"u": 214.19468298618617,
+"v": 379.0282427271951,
+"visible": true,
+"source": "human",
+"orig": [
+214.0,
+378.0,
+true
+],
+"status": "play",
+"area": 29
+},
+{
+"frame": 13380,
+"u": 384.0,
+"v": 387.0,
+"visible": false,
+"source": "human",
+"orig": [
+384.0,
+387.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 13382,
+"u": 225.2888567234094,
+"v": 461.63556634586433,
+"visible": true,
+"source": "human",
+"orig": [
+226.0,
+462.0,
+true
+],
+"status": "play",
+"area": 17
+},
+{
+"frame": 13385,
+"u": 187.91547952581942,
+"v": 478.6819398623387,
+"visible": true,
+"source": "human",
+"orig": [
+188.0,
+475.0,
+true
+],
+"status": "play",
+"area": 16
+},
+{
+"frame": 13394,
+"u": 128.95634887119058,
+"v": 435.131032505404,
+"visible": true,
+"source": "human",
+"orig": [
+133.0,
+432.0,
+true
+],
+"status": "play",
+"area": 20
+},
+{
+"frame": 13407,
+"u": 231.84726226072357,
+"v": 374.9548684654301,
+"visible": true,
+"source": "human",
+"orig": [
+232.0,
+372.0,
+true
+],
+"status": "play",
+"area": 19
+},
+{
+"frame": 13411,
+"u": 278.18640465316696,
+"v": 364.9019335611597,
+"visible": true,
+"source": "human",
+"orig": [
+278.0,
+363.0,
+true
+],
+"status": "play",
+"area": 19
+},
+{
+"frame": 13415,
+"u": 323.5000973509239,
+"v": 363.9353825607412,
+"visible": true,
+"source": "human",
+"orig": [
+324.0,
+362.0,
+true
+],
+"status": "play",
+"area": 22
+},
+{
+"frame": 13452,
+"u": 413.6988428143315,
+"v": 416.7604999252682,
+"visible": true,
+"source": "human",
+"orig": [
+413.0,
+413.0,
+true
+],
+"status": "play",
+"area": 16
+},
+{
+"frame": 13457,
+"u": 331.87303516698495,
+"v": 428.8405777435349,
+"visible": true,
+"source": "human",
+"orig": [
+335.0,
+428.0,
+true
+],
+"status": "play",
+"area": 23
+},
+{
+"frame": 13470,
+"u": 195.99523183762415,
+"v": 458.1557000266559,
+"visible": true,
+"source": "human",
+"orig": [
+194.0,
+456.0,
+true
+],
+"status": "play",
+"area": 26
+},
+{
+"frame": 13473,
+"u": 226.88520855389314,
+"v": 435.0761559646613,
+"visible": true,
+"source": "human",
+"orig": [
+230.0,
+434.0,
+true
+],
+"status": "play",
+"area": 30
+},
+{
+"frame": 13484,
+"u": 330.4976136932698,
+"v": 411.1132386008785,
+"visible": true,
+"source": "human",
+"orig": [
+330.0,
+408.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 13525,
+"u": 217.63510493394583,
+"v": 421.0662771287954,
+"visible": true,
+"source": "human",
+"orig": [
+218.0,
+420.0,
+true
+],
+"status": "play",
+"area": 24
+},
+{
+"frame": 13527,
+"u": 271.36192194620395,
+"v": 411.52159511392796,
+"visible": true,
+"source": "human",
+"orig": [
+274.0,
+409.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 13538,
+"u": 501.9527920024358,
+"v": 429.73973876484354,
+"visible": true,
+"source": "human",
+"orig": [
+504.0,
+426.0,
+true
+],
+"status": "play",
+"area": 12
+},
+{
+"frame": 13550,
+"u": 598.3630761166694,
+"v": 435.09554590223337,
+"visible": true,
+"source": "human",
+"orig": [
+602.0,
+436.0,
+true
+],
+"status": "play",
+"area": 15
+},
+{
+"frame": 13554,
+"u": 568.3768699147606,
+"v": 412.8929988788437,
+"visible": true,
+"source": "human",
+"orig": [
+571.0,
+415.0,
+true
+],
+"status": "play",
+"area": 29
+},
+{
+"frame": 13558,
+"u": 540.5365776779754,
+"v": 402.7887098191528,
+"visible": true,
+"source": "human",
+"orig": [
+536.0,
+403.0,
+true
+],
+"status": "play",
+"area": 21
+},
+{
+"frame": 13571,
+"u": 459.4899458170832,
+"v": 442.55124339101883,
+"visible": true,
+"source": "human",
+"orig": [
+459.0,
+441.0,
+true
+],
+"status": "play",
+"area": 36
+},
+{
+"frame": 13578,
+"u": 438.79276773296243,
+"v": 443.4426617656799,
+"visible": true,
+"source": "human",
+"orig": [
+439.0,
+444.0,
+true
+],
+"status": "play",
+"area": 75
+},
+{
+"frame": 13603,
+"u": 408.4657810794559,
+"v": 435.8852400898313,
+"visible": true,
+"source": "human",
+"orig": [
+408.0,
+432.0,
+true
+],
+"status": "play",
+"area": 35
+},
+{
+"frame": 13604,
+"u": 406.2876967712681,
+"v": 444.6468122029293,
+"visible": true,
+"source": "human",
+"orig": [
+405.0,
+447.0,
+true
+],
+"status": "play",
+"area": 40
+},
+{
+"frame": 13614,
+"u": 375.53829034882324,
+"v": 524.5338245238607,
+"visible": true,
+"source": "human",
+"orig": [
+377.0,
+523.0,
+true
+],
+"status": "play",
+"area": 36
+},
+{
+"frame": 13619,
+"u": 350.0,
+"v": 494.0,
+"visible": false,
+"source": "human",
+"orig": [
+350.0,
+494.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 13631,
+"u": 277.2325348177326,
+"v": 426.92550478878945,
+"visible": true,
+"source": "human",
+"orig": [
+276.0,
+426.0,
+true
+],
+"status": "play",
+"area": 34
+},
+{
+"frame": 13632,
+"u": 272.43205579343874,
+"v": 428.8460738920336,
+"visible": true,
+"source": "human",
+"orig": [
+270.0,
+427.0,
+true
+],
+"status": "play",
+"area": 34
+},
+{
+"frame": 13636,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "ignore"
+},
+{
+"frame": 13637,
+"u": 250.76062043766422,
+"v": 451.3316046719647,
+"visible": true,
+"source": "human",
+"orig": [
+250.0,
+453.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 13647,
+"u": 221.74958959961458,
+"v": 466.7350429226654,
+"visible": true,
+"source": "human",
+"orig": [
+219.0,
+467.0,
+true
+],
+"status": "play",
+"area": 17
+},
+{
+"frame": 13653,
+"u": 272.43608548949146,
+"v": 427.0106988727793,
+"visible": true,
+"source": "human",
+"orig": [
+273.0,
+426.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 13682,
+"u": 601.221442846066,
+"v": 459.42074434152516,
+"visible": true,
+"source": "human",
+"orig": [
+602.0,
+459.0,
+true
+],
+"status": "play",
+"area": 25
+},
+{
+"frame": 13686,
+"u": 591.8684081046822,
+"v": 445.867759507636,
+"visible": true,
+"source": "human",
+"orig": [
+594.0,
+445.0,
+true
+],
+"status": "play",
+"area": 23
+},
+{
+"frame": 13689,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+},
+{
+"frame": 13714,
+"u": 300.7884734179939,
+"v": 419.2451328790233,
+"visible": true,
+"source": "human",
+"orig": [
+301.0,
+416.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 13717,
+"u": 272.2185177458525,
+"v": 410.9865773701653,
+"visible": true,
+"source": "human",
+"orig": [
+271.0,
+409.0,
+true
+],
+"status": "play",
+"area": 33
+},
+{
+"frame": 13721,
+"u": 239.71963132186758,
+"v": 414.35117839197557,
+"visible": true,
+"source": "human",
+"orig": [
+238.0,
+419.0,
+true
+],
+"status": "play",
+"area": 32
+},
+{
+"frame": 13723,
+"u": 225.0958129931354,
+"v": 421.25825204370375,
+"visible": true,
+"source": "human",
+"orig": [
+223.0,
+420.0,
+true
+],
+"status": "play",
+"area": 28
+},
+{
+"frame": 13740,
+"u": 570.0,
+"v": 424.0,
+"visible": false,
+"source": "human",
+"orig": [
+570.0,
+424.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 13747,
+"u": 475.0,
+"v": 404.0,
+"visible": false,
+"source": "human",
+"orig": [
+475.0,
+404.0,
+true
+],
+"status": "hidden"
+},
+{
+"frame": 13749,
+"u": 433.1849372460948,
+"v": 370.0249883974526,
+"visible": true,
+"source": "human",
+"orig": [
+431.0,
+369.0,
+true
+],
+"status": "play",
+"area": 19
+},
+{
+"frame": 13764,
+"u": 529.5368821121664,
+"v": 480.1347196203745,
+"visible": true,
+"source": "human",
+"orig": [
+529.0,
+479.0,
+true
+],
+"status": "play",
+"area": 20
+},
+{
+"frame": 13779,
+"u": -1.0,
+"v": -1.0,
+"visible": false,
+"source": "human",
+"orig": [
+-1.0,
+-1.0,
+false
+],
+"status": "none"
+}
+],
+"note": "audited: status play/held/hidden/none; positions snapped to colour centroid; orig=[u,v,visible]"
+}
