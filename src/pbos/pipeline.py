@@ -1,7 +1,8 @@
 """Phase 3 offline pipeline: video -> players on the court plane -> distance, position log, overlay video.
 
 The loop is causal (it never looks at future frames), so the same code becomes the live worker in
-Phase 8 by swapping the frame source for a camera and pacing it to wall-clock time.
+Phase 8 by swapping the frame source for a camera and pacing it to wall-clock time. The exception is a
+BallNet5 ball model: that is for recordings, and review.py then analyses the whole clip first.
 """
 
 from __future__ import annotations
@@ -71,6 +72,7 @@ class TrackConfig:
     device: str = "cpu"  # cpu | cuda | dml
     threads: int | None = None  # cap CPU threads for inference (emulates smaller machines)
     ball_model: str | None = None  # learned ball detector (.onnx or Rust MicroBallNet .pbm); None = classical
+    snap_lines: bool = True  # align to the painted lines: up front with a BallNet5 model, else after camera moves
     ball_threshold: float | None = None  # learned peak threshold (None -> 0.65 for .pbm, 0.7 for .onnx)
     ball_hybrid: bool = False  # classical global recall + cropped BallNet precision around tracker hint
     ball_adaptive: bool = True  # for .pbm MicroBallNet: fast 160x160 crop when flight locked, full court on miss
@@ -270,9 +272,15 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
 
         detector.det_roi = court_player_roi(calib)
 
+    from .review import analyse, is_ball5, snap_to_lines
+
+    aligned: dict[int, tuple] = {}  # id(re-based calibration) -> (it, the same aligned to the painted lines)
+
+    review = None
+    two_pass = is_ball5(cfg.ball_model)
     yuv_reader = None
     cap = None
-    if cfg.use_yuv:
+    if cfg.use_yuv and not two_pass:
         from .yuv_source import YuvVideoReader
 
         try:
@@ -298,6 +306,10 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000.0)
         first_frame = int(round(cap.get(cv2.CAP_PROP_POS_FRAMES)))
         n_frames = int((end - start) * fps)
+    if two_pass:
+        review = analyse(video, calib, start, end, cfg, detector, cfg.ball_model, progress=progress)
+        n_frames = min(n_frames, len(review.status))
+        calib = review.calibs[0]
 
     log = EventLog(db_path) if db_path else None
     sid = log.start_session(calib.court_id, fps, "offline",
@@ -328,6 +340,8 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         ball_det = NativeMicroBallDetector(
             cfg.ball_model, threads=cfg.threads, threshold=thr, adaptive=cfg.ball_adaptive
         )
+    elif two_pass:
+        ball_det = None
     elif cfg.ball_model and cfg.ball_hybrid:
         thr = 0.7 if cfg.ball_threshold is None else cfg.ball_threshold
         ball_det = HybridBallDetector(BallDetector(), LearnedBallDetector(cfg.ball_model, cfg.device, threshold=thr))
@@ -336,7 +350,8 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         ball_det = LearnedBallDetector(cfg.ball_model, cfg.device, threshold=thr)
     else:
         ball_det = BallDetector()
-    ball_det.set_roi(detection_roi(calib))
+    if ball_det is not None:
+        ball_det.set_roi(detection_roi(calib))
     ball_tr = BallTracker(calib, camera3d, drag_coeff=cfg.ball_drag_coeff)
     ball_seen = -1e9
     recent_contacts: list = []  # recent resolved hits & bounces for synced minimap rendering & plane fallback
@@ -433,7 +448,7 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         # Look-ahead coasting confirmation: suppress coasted dots that happened AFTER the last
         # real detection of this flight (i.e. post-hit/post-bounce overshoots), keeping only
         # true mid-flight occlusion bridges where the ball resumed on the same segment.
-        if uv is None and pred_uv is not None:
+        if review is None and uv is None and pred_uv is not None:
             last_det = ball_tr.seg_last_det_t.get(seg_id, -1e9)
             if item_t > last_det:
                 pred_uv = None
@@ -541,7 +556,17 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
 
         cam_img = yuv_frame.y if yuv_frame is not None else frame
         t0 = time.perf_counter()
-        if monitor is None:
+        if review is not None:
+            if review.status[i] != cam_status:
+                cam_status = review.status[i]
+                info = next((e for e in review.camera_events if e["i"] == i), {"shift_px": 0.0, "inliers": 0})
+                camera_events.append({"t": round(t, 2), "status": cam_status, "shift_px": round(info["shift_px"], 1),
+                                      "inliers": info["inliers"]})
+                if log:
+                    log.add_event(sid, t, f"camera_{cam_status}", frame=i, source="vision",
+                                  extra={"shift_px": info["shift_px"], "inliers": info["inliers"]})
+            active_calib, camera3d = review.calibs[i], review.camera3d(i)
+        elif monitor is None:
             monitor = CameraMotionMonitor(cam_img, calib)
         elif monitor.scene_changed(cam_img) or i % cam_every == 0:
             prev_calib = active_calib
@@ -555,6 +580,12 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
                                   extra={"shift_px": st.shift_px, "inliers": st.inliers})
             cam_status = st.status
             active_calib = st.calib
+            if cfg.snap_lines and st.status == "rebased":
+                # Feature matching lands within several pixels; the painted lines settle the rest.
+                if id(st.calib) not in aligned:
+                    colour = frame if frame is not None else yuv_frame.to_bgr()
+                    aligned = {id(st.calib): (st.calib, snap_to_lines(st.calib, colour)[0])}
+                active_calib = aligned[id(st.calib)][1]
             if st.status == "lost":
                 ball_det.reset()
             elif active_calib is not prev_calib:
@@ -573,7 +604,8 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         if i % cfg.det_every == 0 and cam_status != "lost":
             if frame is None:
                 frame = yuv_frame.to_bgr()
-            dets = detect_players(frame, detector, active_calib, cfg, timings)
+            dets = (review.dets.get(i, []) if review is not None
+                    else detect_players(frame, detector, active_calib, cfg, timings))
             t0 = time.perf_counter()
             measurements, c = measure(dets, active_calib, cfg, camera3d=camera3d, frame=frame)
             cues.update(c)
@@ -626,9 +658,12 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         ball_input = yuv_frame if (yuv_frame is not None and hasattr(ball_det, "push_yuv420p")) else (
             frame if frame is not None else yuv_frame.to_bgr()
         )
-        bs = (detect_and_track(ball_det, ball_tr, ball_input, t, audio_pop=audio_pop, player_xy=near_player_xy,
-                               avoid_boxes=head_boxes)
-              if cam_status != "lost" else ball_tr.update(t, []))
+        if review is not None:
+            bs = review.ball_state(i, t)
+        else:
+            bs = (detect_and_track(ball_det, ball_tr, ball_input, t, audio_pop=audio_pop, player_xy=near_player_xy,
+                                   avoid_boxes=head_boxes)
+                  if cam_status != "lost" else ball_tr.update(t, []))
         if bs.uv is not None:
             ball_seen = t
             ball_stats["frames_detected"] += 1
@@ -708,6 +743,9 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         derived_stats = {k: v for k, v in analyze_db(db_path, sid).items()
                          if k not in ("session_id", "distance_m_est", "rallies")}
 
+    if review is not None:
+        for k, v in review.seconds.items():
+            timings[k] += v
     per_frame_ms = {k: round(1000 * v / max(done, 1), 2) for k, v in timings.items()}
     analysis_ms = sum(v for k, v in per_frame_ms.items() if k not in ("render", "encode"))
     out = {
@@ -731,6 +769,9 @@ def run_track(video: str, calib: Calibration, start: float = 0.0, end: float | N
         "contacts": {**dict(contact_stats), "audio_onsets": len(onsets)},
         "rallies": rally_outcomes,
         "camera_events": camera_events,
+        "court_fit": [{"from_s": round(start + s.first / fps, 2), "to_s": round(start + s.last / fps, 2),
+                       "aligned_to_lines": s.snapped, "line_error_px": round(s.line_px, 2) if s.line_px else None}
+                      for s in review.spans] if review is not None else None,
         "ms_per_frame": per_frame_ms,
         "analysis_fps": round(1000 / analysis_ms, 1) if analysis_ms else None,
         "overall_fps": round(done / wall, 1) if wall else None,

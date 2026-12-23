@@ -15,7 +15,7 @@ sample videos are third-party footage.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 import cv2
@@ -44,8 +44,12 @@ def save_labels(path: str | Path, video: str, fps: float, labels: list[BallLabel
 
 
 def load_labels(path: str | Path) -> tuple[dict, list[BallLabel]]:
+    """(file header, labels). Audited files carry extra notes per label; frames marked "held" (ball in a
+    hand between points) or "ignore" (cannot be judged) are left out, since neither answer is wrong there."""
     d = json.loads(Path(path).read_text())
-    return d, [BallLabel(**lb) for lb in d["labels"]]
+    names = {f.name for f in fields(BallLabel)}
+    return d, [BallLabel(**{k: v for k, v in lb.items() if k in names}) for lb in d["labels"]
+               if lb.get("status") not in ("held", "ignore")]
 
 
 def autolabel(video: str, calib: Calibration, ranges: list[tuple[float, float]], max_resid_px: float = 3.0,

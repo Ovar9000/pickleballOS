@@ -392,6 +392,8 @@ def verification_image(frame: np.ndarray, calib: Calibration) -> np.ndarray:
     loo = calib.loo_summary()
     if loo:
         note += f" | leave-one-out rms {loo[0]:.2f} ft, max {loo[1]:.2f} ft"
+    if n > MIN_POINTS and worst < 1e-6:
+        note = "aligned to the painted lines (pbos align): points come from the fitted camera, not from clicks"
     if n == MIN_POINTS:
         note += " | exactly 4 points: errors are 0 by construction, add more to check"
     cv2.rectangle(canvas, (0, 0), (canvas.shape[1], 28), (20, 20, 20), -1)

@@ -56,6 +56,27 @@ more points.
 which was not clicked, lands on the real net). It is valid for
 ~20–460 s of that video only: the camera is re-aimed at ~460 s, which `pbos verify --at 600` shows.
 
+**Fit it to the painted lines.** Hand clicks are a few pixels off, and a homography cannot describe a
+wide lens, which bends lines most where the players stand. `pbos align` fixes both: it averages the players
+away, finds the painted lines to a fraction of a pixel and fits a full camera with lens distortion to them.
+
+```bash
+pbos align --calib calib/samples/dsrgtsdg.json --video dsrgtsdg.mp4 --start 20 --end 440
+```
+
+It prints the distance to every painted line before and after, plus the error on each line when that line was
+hidden from the fit. Results for the two sample calibrations (both are saved aligned):
+
+| | Clicked | Aligned | A hidden line (honest estimate) |
+|---|---|---|---|
+| `dsrgtsdg`, distance to the paint | 0.7–15 px | 0.1–1.9 px | 0.6–31 px |
+| `dsrgtsdg`, on the court | up to **3.8 ft** off (far right corner) | | 0.2–1.2 ft |
+| `todd`, distance to the paint | 0.2–3.7 px | 0.1–3.3 px | 0.3–7.2 px |
+| `todd`, on the court | up to 0.34 ft off | | 0.05–0.4 ft |
+
+`pbos track` does the same by itself (switch off with `--no-snap-lines`) and keeps the original
+calibration when the lines cannot be found.
+
 **Naming for side/corner cameras:** "near" is the half the camera looks into most directly, "left"
 is the sideline closest to the camera. Any consistent choice works; it only fixes which way the court
 map is drawn.
@@ -81,10 +102,8 @@ Measured on the sample (420–500 s, CPU only, Ryzen 7 5800H, 1280×720, detecto
 including overlay render + H.264 encode. It caught the 10 s cut-away at 430 s and the camera
 re-aim at 475 s.
 
-Known limitation of the sample: its calibration only has near-half points, so far-court positions
-are off by several feet (far players show up beyond the far baseline). Re-click it with points on
-both halves, e.g. `pbos calibrate --video dsrgtsdg.mp4 --at 492 --out calib/dsrgtsdg_492.json`, and
-run tracking from 480 s.
+The sample calibration used to have only near-half points, which put far-court positions up to 3.8 ft off.
+It is now fitted to all painted lines (`pbos align`, above).
 
 ### Checking player positions (human labels)
 
@@ -300,6 +319,82 @@ The auto-label F1 for the classical detector is below 1.0 because the frame-leve
 without the tracker (fresh state, strongest blob). It is still a biased comparison; only human
 labels settle it.
 
+## BallNet5: the accurate path for recordings
+
+```bash
+pbos track --video dsrgtsdg.mp4 --calib calib/samples/dsrgtsdg.json --start 410 --end 428 \
+    --device cuda --ball-model models/r1_future/ballnet5_fp16.onnx
+```
+
+With a BallNet5 model, `pbos track` goes through the clip twice. The first pass collects ball candidates,
+player detections and camera checks for every frame. Only then does it choose the ball's path, using what
+comes *after* each frame as well as before, and solve it in 3D as a chain of flights that share their
+bounces and hits. It is for recordings and wants a GPU; the older models stay for live use.
+
+**Ball in the image.** Held-out window 380–460 s, 230 frames (177 with a visible ball), 5 px tolerance, on
+*audited* labels (see below):
+
+| | Precision | Recall | F1 | Median error |
+|---|---|---|---|---|
+| Classical + tracker | 0.840 | 0.859 | 0.849 | 1.08 px |
+| BallNet (GPU) + tracker | 0.949 | 0.944 | 0.946 | 0.90 px |
+| MicroBallNet v2 + tracker (previous best) | 0.972 | 0.966 | 0.969 | 1.03 px |
+| **BallNet5 + path** | **0.978** | **0.989** | **0.983** | **0.19 px** |
+
+Only four balls out of 177 separate the last two rows, so on this camera the real gain is the sub-pixel
+position, which the 3D fit depends on. The gap is wider on another venue. Balls found in sampled
+frames, judged by eye (small samples; "all" means balls found by at least one system):
+
+| | Todd | Gold medal match |
+|---|---|---|
+| BallNet5 + path | **42 of 44**, 7 wrong | 34 of 36, **1 wrong** |
+| MicroBallNet v2 | 29 of 44, 5 wrong | **35 of 36**, 3 wrong |
+| BallNet (GPU) | 10 of 44, 3 wrong | 23 of 36, 16 wrong |
+
+**Ball on the court.** 379–460 s, against the previous tracker with MicroBallNet v2:
+
+| | Before | Now |
+|---|---|---|
+| Frames with a 3D position | 1,296 | **1,700** |
+| Jumps on the map of more than 4 ft in one frame | 24 | **0** |
+| Height at bounces, 90th percentile (should be near 0) | 2.4 ft | **0.7 ft** |
+| Ball to nearest player at hits, median | 6.9 ft | **4.3 ft** |
+| Median error on simulated rallies, two cameras | 1.0 ft | **0.1–0.2 ft** |
+| 90th percentile on simulated rallies | 7–11 ft | **0.4–1.0 ft** |
+
+No sample video has measured ball positions, so the real-footage rows are consistency checks and
+only the simulated rows are true errors. The solver is told that hits happen within a player's reach, so
+the ball-to-player row partly measures its own input; without that hint it is 5.3 ft.
+
+**The old test labels were wrong in places.** Of 220 frames marked "ball visible", about 30 show no ball
+(most of them inside an advert) and 18 show it in a hand. `labels/dsrgtsdg_test_audited.json` is the
+corrected set. Frames marked `held` or `ignore` are left out of the score. The tables further up used the old labels.
+
+```bash
+pbos ball-eval --video dsrgtsdg.mp4 --calib calib/samples/dsrgtsdg.json --device cuda \
+    --labels labels/dsrgtsdg_test_audited.json --ball-model models/r1_future/ballnet5_fp16.onnx
+```
+
+**Training more on its own output did not help.** Two further rounds, scored on the same frames:
+
+| | F1, held-out window | Other two venues, by eye |
+|---|---|---|
+| **Round 1**: classical, hand-made and first self-made labels (kept) | **0.983** | see above |
+| Round 2: plus 12,500 of its own ball positions and 5,700 hard negatives | 0.934 | a few more balls, more shoes, knees and shirt logos |
+| Round 3: plus the hard negatives only | 0.961 | no longer fooled by the scoreboard dot, a few more balls, some new false hits |
+
+What would help is a person's labels: frames without a ball, and more venues. Label them with `pbos label`, then:
+
+```bash
+pbos ball5-mine --video other.mp4 --model models/r1_future/ballnet5.onnx --ranges 45-298 --device cuda   # hard negatives
+pbos ball5-train --data other.mp4=labels/other.json,out/ball_dataset/other_mined.json \
+    --init models/r1_future/ballnet5.pt --val other.mp4=200-230 --out models/ballnet5_new           # needs PyTorch
+```
+
+Known limits: the scoreboard's serve dot on the Todd video, a shoe or a cap can still be taken for the ball when no
+ball is in play. A cut to another moment from the same camera is not noticed, so rallies on either side are joined.
+The court cannot be aligned while the camera is actually swinging (about a second in the sample).
+
 ## Compute tiers
 
 ```bash
@@ -327,6 +422,7 @@ took 6 ms on the GPU). Pose runs as one batched call with float32 preprocessing.
 | 2 | Calibration tool + leave-one-out accuracy | done |
 | 3 | Player tracking → positions → distance, court map, camera-move check | done |
 | 4 | Ball tracking, 3D arcs, bounces, speed, audio contacts, rallies | done (classical ball detector) |
-| 4b | Learned ball detector: auto-labels, training, ONNX, labelling and eval tools | first model trained; needs human labels to beat the classical detector |
+| 4b | Learned ball detector: auto-labels, training, ONNX, labelling and eval tools | done; beats the classical detector on audited labels |
+| 4c | Accurate path for recordings: BallNet5, look-ahead ball path, chained 3D flights, calibration fitted to painted lines | done; needs human labels from more venues |
 
 License: [MIT](LICENSE).

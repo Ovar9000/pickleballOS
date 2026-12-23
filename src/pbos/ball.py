@@ -433,6 +433,7 @@ class BallEvent:
     uv: np.ndarray
     court_xy: np.ndarray | None  # bounce: exact ground point; hit: estimate from the 3D arc, if fitted
     speed_kmh: float | None  # horizontal speed of the flight that ended here, if it was fitted
+    solved: bool = False  # kind comes from the whole rally's 3D path (ballchain.py), not from one local bend
 
 
 @dataclass

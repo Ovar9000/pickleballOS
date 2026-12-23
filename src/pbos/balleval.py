@@ -50,6 +50,45 @@ def evaluate(video: str, labels: list[BallLabel], make_detector, tol_px: float =
             "median_error_px": round(float(np.median(errors)), 2) if errors else None, "tol_px": tol_px}
 
 
+def _score(out: np.ndarray | None, lb: BallLabel, tol_px: float) -> tuple[int, int, int, float | None]:
+    """(tp, fp, fn, error px) of one answer against one label."""
+    if not lb.visible:
+        return 0, int(out is not None), 0, None
+    if out is None:
+        return 0, 0, 1, None
+    d = float(np.hypot(out[0] - lb.u, out[1] - lb.v))
+    return (1, 0, 0, d) if d <= tol_px else (0, 1, 1, None)
+
+
+def evaluate_review(video: str, labels: list[BallLabel], model: str, device: str = "cpu", tol_px: float = 5.0,
+                    lead_s: float = 2.0) -> dict:
+    """Score BallNet5: its strongest answer per frame, and the ball path chosen with look-ahead.
+
+    The path is found over the whole span of the labels, exactly as `pbos track` does for a recording.
+    """
+    from .ball5train import candidates
+    from .balltrack2d import track_ball
+
+    cap = cv2.VideoCapture(video)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    cap.release()
+    frames = [lb.frame for lb in labels]
+    _, cands = candidates(video, model, device, max(min(frames) / fps - lead_s, 0.0), max(frames) / fps + lead_s)
+    path = track_ball(cands)  # without filled gaps: labels ask for a *visible* ball, a filled gap is a hidden one
+    answers = {"strongest": {f: c[0][1:] for f, c in cands.items() if c and c[0][0] >= 0.3},
+               "path": {f: x[:2] for f, x in path.items()}}
+    res = {}
+    for name, ans in answers.items():
+        rows = [_score(ans.get(lb.frame), lb, tol_px) for lb in labels]
+        tp, fp, fn = (sum(r[k] for r in rows) for k in range(3))
+        err = [r[3] for r in rows if r[3] is not None]
+        res[name] = {"frames": len(labels), "tp": tp, "fp": fp, "fn": fn,
+                     "precision": round(tp / max(tp + fp, 1), 3), "recall": round(tp / max(tp + fn, 1), 3),
+                     "f1": round(2 * tp / max(2 * tp + fp + fn, 1), 3),
+                     "median_error_px": round(float(np.median(err)), 2) if err else None, "tol_px": tol_px}
+    return res
+
+
 def evaluate_tracking(video: str, labels: list[BallLabel], calib, make_detector, tol_px: float = 8.0,
                       lead_s: float = 1.0) -> dict:
     """Score the whole ball pipeline (detector + tracker + camera-move check) against labels.

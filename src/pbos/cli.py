@@ -75,6 +75,28 @@ def cmd_verify(args) -> int:
     return 0
 
 
+def cmd_align(args) -> int:
+    from .linefit import compare_to_paint, holdout_errors, median_background, refine_with_lines
+
+    calib = Calibration.load(args.calib)
+    ref = read_frame(args.video, args.start)
+    img = median_background(args.video, args.start, args.end, ref=ref)
+    new = refine_with_lines(calib, img)
+    hidden = holdout_errors(calib, img)
+    print(f"{'painted line':<14}{'before (px)':>12}{'after (px)':>12}{'map moved (ft)':>16}{'hidden (px)':>13}{'hidden (ft)':>13}")
+    for name, (b, a, ft) in compare_to_paint(calib, new, img).items():
+        h = (f"{hidden[name][0]:.1f}", f"{hidden[name][1]:.2f}") if name in hidden else ("-", "-")
+        print(f"{name:<14}{b:>12.1f}{a:>12.1f}{ft:>16.2f}{h[0]:>13}{h[1]:>13}")
+    print("map moved: largest correction of court positions along that line")
+    print("hidden: the error on that line when the fit was not allowed to see it")
+    out = Path(args.out or args.calib)
+    new.save(out)
+    verify_out = out.with_name(out.stem + "_verify.png")
+    _write_image(verify_out, verification_image(img, new))
+    print(f"saved {out}\nsaved {verify_out}")
+    return 0
+
+
 def cmd_track(args) -> int:
     from .pipeline import TrackConfig, run_track
 
@@ -84,7 +106,8 @@ def cmd_track(args) -> int:
     db = args.db or f"out/{stem}.db"
     cfg = TrackConfig(det_every=args.det_every, mode=args.mode, device=args.device, threads=args.threads,
                       ball_model=args.ball_model, ball_threshold=args.ball_threshold, ball_hybrid=args.ball_hybrid,
-                      ball_adaptive=not args.no_ball_adaptive, crop_det=args.crop_det, use_yuv=args.yuv)
+                      ball_adaptive=not args.no_ball_adaptive, crop_det=args.crop_det, use_yuv=args.yuv,
+                      snap_lines=not args.no_snap_lines)
     summary = run_track(args.video, calib, args.start, args.end, out_video, db, cfg)
     summary_path = Path(db).with_name(f"{stem}_track_summary.json")
     summary_path.write_text(json.dumps(summary, indent=2))
@@ -225,6 +248,47 @@ def cmd_ball_train(args) -> int:
     return 0
 
 
+def cmd_ball5_mine(args) -> int:
+    from .ball5train import candidates, mine
+    from .balldata import save_labels
+
+    labels, fps, skip = [], 30.0, _parse_ranges(args.skip)
+    ranges = _parse_ranges(args.ranges)
+    for start, end in ranges:
+        fps, cands = candidates(args.video, args.model, args.device, start, end)
+        labels += mine(cands, fps, args.balls // len(ranges), args.hard // len(ranges), skip, args.one_court)
+    out = args.out or f"out/ball_dataset/{Path(args.video).stem}_mined.json"
+    save_labels(out, args.video, fps, labels, {"ranges": args.ranges, "skip": args.skip, "model": args.model})
+    print(f"{sum(lb.visible for lb in labels)} balls and {sum(not lb.visible for lb in labels)} hard negatives in {out}")
+    return 0
+
+
+def cmd_ball5_train(args) -> int:
+    from .ball5train import cut_strips, train
+    from .balldata import load_labels
+
+    skip: dict[str, list] = {}
+    for item in args.skip:
+        name, ranges = item.rsplit("=", 1)
+        skip[Path(name).name] = _parse_ranges(ranges)
+    strips = []
+    for k, item in enumerate(args.data):
+        video, paths = item.rsplit("=", 1)
+        labels = [lb for p in paths.split(",") for lb in load_labels(p)[1]]
+        out = Path(args.out) / "strips" / f"{k}_{Path(video).stem}"
+        n = cut_strips(video, labels, out, skip.get(Path(video).name, ()))
+        print(f"{Path(video).name}: {len(labels)} labels -> {n} crops")
+        strips.append(out)
+    val = None
+    if args.val:
+        name, r = args.val.rsplit("=", 1)
+        (v0, v1), = _parse_ranges(r)
+        val = (Path(name).name, v0, v1)
+    train(strips, args.out, val, epochs=args.epochs, iters=args.iters, batch=args.batch, lr=args.lr, init=args.init)
+    print(f"saved {Path(args.out, 'ballnet5.onnx')} and ballnet5_fp16.onnx (for GPUs)")
+    return 0
+
+
 def cmd_label(args) -> int:
     from . import label_ui
 
@@ -266,6 +330,16 @@ def cmd_ball_eval(args) -> int:
         labels = labels[:: max(1, len(labels) // args.limit)][: args.limit]
     calib = Calibration.load(args.calib)
     results = {"labels": args.labels, "source": sorted({lb.source for lb in labels})}
+    from .review import is_ball5
+
+    if is_ball5(args.ball_model):
+        from .balleval import evaluate_review
+
+        results |= evaluate_review(args.video, labels, args.ball_model, args.device)
+        print(json.dumps(results, indent=2))
+        if args.out:
+            Path(args.out).write_text(json.dumps(results, indent=2))
+        return 0
     results["classical"] = evaluate(args.video, labels, _ball_detector_factory("classical", calib, None, "cpu"))
     if args.ball_model:
         results["learned"] = evaluate(args.video, labels,
@@ -353,6 +427,14 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--out")
     v.set_defaults(func=cmd_verify)
 
+    al = sub.add_parser("align", help="fit a saved calibration to the painted lines (sub-pixel, with lens distortion)")
+    al.add_argument("--calib", required=True)
+    al.add_argument("--video", required=True)
+    al.add_argument("--start", type=float, default=0.0, help="seconds; the camera must stand still from here ...")
+    al.add_argument("--end", type=float, default=60.0, help="... to here. Players are removed by a median over time")
+    al.add_argument("--out", help="default: overwrite --calib")
+    al.set_defaults(func=cmd_align)
+
     t = sub.add_parser("track", help="track players, log court positions, render the overlay video")
     t.add_argument("--video", required=True)
     t.add_argument("--calib", required=True, help="calibration JSON (valid at --start)")
@@ -366,7 +448,11 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--device", default="cpu", choices=["cpu", "cuda", "dml"],
                    help="cuda needs onnxruntime-gpu, dml needs onnxruntime-directml")
     t.add_argument("--threads", type=int, help="cap CPU inference threads")
-    t.add_argument("--ball-model", help="learned ball detector (.onnx or Rust MicroBallNet .pbm); default classical")
+    t.add_argument("--ball-model", help="learned ball detector (.onnx or Rust MicroBallNet .pbm); default classical. "
+                   "A BallNet5 .onnx analyses the whole clip first (recordings only, most accurate)")
+    t.add_argument("--no-snap-lines", action="store_true",
+                   help="do not align the calibration to the painted lines (at the start with a BallNet5 model, "
+                        "after a camera move otherwise)")
     t.add_argument("--ball-threshold", type=float, default=None,
                    help="learned detector peak threshold (default 0.65 for .pbm, 0.7 for .onnx)")
     t.add_argument("--ball-hybrid", action="store_true",
@@ -416,6 +502,33 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--crop", type=int, default=256, help="training crop size in px (multiple of 8)")
     bt.add_argument("--out", default="models/ballnet")
     bt.set_defaults(func=cmd_ball_train)
+
+    bm = sub.add_parser("ball5-mine", help="label footage with a BallNet5 and its look-ahead path, for retraining")
+    bm.add_argument("--video", required=True)
+    bm.add_argument("--model", required=True, help="existing ballnet5 .onnx")
+    bm.add_argument("--ranges", required=True, help="seconds to use, e.g. 45-298")
+    bm.add_argument("--skip", default="", help="seconds never to label (evaluation windows)")
+    bm.add_argument("--balls", type=int, default=0,
+                    help="also keep this many of its own ball positions. Off by default: training on them made the "
+                         "model worse, because its mistakes come back as labels. Check them with `pbos label --review`")
+    bm.add_argument("--hard", type=int, default=1500, help="number of hard negatives")
+    bm.add_argument("--one-court", action="store_true",
+                    help="only one ball can be in view, so moving false answers are safe negatives too")
+    bm.add_argument("--device", default="cpu", choices=["cpu", "cuda", "dml"])
+    bm.add_argument("--out")
+    bm.set_defaults(func=cmd_ball5_mine)
+
+    b5 = sub.add_parser("ball5-train", help="train the five-frame ball detector (needs torch)")
+    b5.add_argument("--data", action="append", required=True, metavar="VIDEO=LABELS.json[,MORE.json]")
+    b5.add_argument("--skip", action="append", default=[], metavar="VIDEO=A-B[,C-D]", help="seconds kept out of training")
+    b5.add_argument("--val", metavar="VIDEO=A-B", help="validation seconds (kept out of training)")
+    b5.add_argument("--init", help="start from this ballnet5.pt")
+    b5.add_argument("--epochs", type=int, default=14)
+    b5.add_argument("--iters", type=int, default=350, help="batches per epoch")
+    b5.add_argument("--batch", type=int, default=24)
+    b5.add_argument("--lr", type=float, default=1.2e-3)
+    b5.add_argument("--out", default="models/ballnet5")
+    b5.set_defaults(func=cmd_ball5_train)
 
     lb = sub.add_parser("label", help="click the ball (or mark it hidden) on random frames: ground truth")
     lb.add_argument("--video", required=True)
